@@ -81,6 +81,31 @@ describe('desktop build version discovery', () => {
       .resolves.toBe(`${PRERELEASE}.${DATE}.5`)
   })
 
+  it('numbers a Linux package from the second of the day the build runs', async () => {
+    const artifactsRoot = await artifactsWith([])
+    await expect(suggestDesktopBuildVersion({
+      productVersion: PRERELEASE, target: 'linux-x64', environment: {}, clock: new Date(2026, 8, 21, 10, 15, 30), artifactsRoot,
+    })).resolves.toBe(`${PRERELEASE}.${DATE}.36930`)
+  })
+
+  it('never numbers a Linux package below one already in the output directory', async () => {
+    const artifactsRoot = await artifactsWith([`deepseek-harness-${PRERELEASE}.${DATE}.80000-linux-x86_64-unsigned.deb`])
+    await expect(suggestDesktopBuildVersion({
+      productVersion: PRERELEASE, target: 'linux-x64', environment: {}, clock: new Date(2026, 8, 21, 10, 15, 30), artifactsRoot,
+    })).resolves.toBe(`${PRERELEASE}.${DATE}.80001`)
+  })
+
+  it('counts the Linux artifacts of the day, with or without the local suffix', async () => {
+    const artifactsRoot = await artifactsWith([
+      `deepseek-harness-${PRERELEASE}.${DATE}.2-linux-x86_64-unsigned.deb`,
+      `deepseek-harness-${PRERELEASE}.${DATE}.5-linux-x86_64.AppImage`,
+      `deepseek-harness-${PRERELEASE}.${DATE}.90000-win-x64.exe`,
+    ])
+    await expect(suggestDesktopBuildVersion({
+      productVersion: PRERELEASE, target: 'linux-x64', environment: {}, date: DATE, clock: new Date(2026, 8, 21), artifactsRoot,
+    })).resolves.toBe(`${PRERELEASE}.${DATE}.6`)
+  })
+
   it('counts unsigned Windows artifacts written under their own suffix', async () => {
     const artifactsRoot = await artifactsWith([
       `deepseek-harness-${PRERELEASE}.${DATE}.2-win-x64-unsigned.exe`,

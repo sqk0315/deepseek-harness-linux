@@ -40,6 +40,8 @@
     "package:mac:x64:dir": "tsx scripts/package-target.ts mac-x64 --dir",
     "package:linux:x64:local": "tsx scripts/package-target.ts linux-x64 --unsigned",
     "package:linux:x64": "tsx scripts/package-target.ts linux-x64",
+    "package:linux:x64:deb:local": "tsx scripts/package-target.ts linux-x64 --unsigned --deb --dir",
+    "package:linux:x64:deb": "tsx scripts/package-target.ts linux-x64 --deb --dir",
     "package:win:x64": "tsx scripts/package-target.ts win-x64",
     "package:win:x64:unsigned": "tsx scripts/package-target.ts win-x64 --unsigned",
     "package:win:x64:dir": "tsx scripts/package-target.ts win-x64 --dir",

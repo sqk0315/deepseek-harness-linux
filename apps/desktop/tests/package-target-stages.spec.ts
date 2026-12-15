@@ -27,6 +27,9 @@ vi.mock('../scripts/native-package-builds.mjs', () => ({
   nativeBuildEnvironment: vi.fn((arch: string, environment: NodeJS.ProcessEnv) => ({ ...environment, VSCMD_ARG_TGT_ARCH: arch })),
 }))
 
+// The Ubuntu package stage needs dpkg-deb, which only a Debian-based host has; desktop-build-commit.spec.ts covers the probe.
+vi.mock('../scripts/desktop-toolchain-preflight.ts', () => ({ requireDesktopToolchain: async () => {} }))
+
 const buildHelper = '--dir packages/computer-use/cua-windows run build:native:x64'
 const buildCaptureHelper = '--dir packages/computer-use/app-cast run build:native --arch x64'
 
@@ -73,6 +76,35 @@ it('builds the official Linux AppImage and records its selected feed after smoke
   expect(stages.at(-1)).toBe('exec tsx scripts/smoke-packaged-runtime.ts')
   expect(writeFileSync).toHaveBeenCalledWith(expect.stringContaining('linux-x64-release.json.tmp'),
     expect.stringContaining('feeds/linux-x64/'))
+})
+
+const linuxDeb = 'exec tsx scripts/package-linux-deb.ts'
+
+it.each([false, true])('adds the Ubuntu package after the runtime smoke checked the application (dir=%s)', async (directory) => {
+  const { run, stages } = supervisor()
+  await packageTarget(parseDesktopPackageInvocation(['--unsigned', '--deb', ...(directory ? ['--dir'] : [])], 'linux', 'x64'), {}, run)
+  expect(stages.slice(-3)).toEqual([
+    `exec electron-builder --config electron-builder.config.mjs --linux --x64 --publish never${directory ? ' --dir' : ''}`,
+    'exec tsx scripts/smoke-packaged-runtime.ts --unsigned', `${linuxDeb} --unsigned`,
+  ])
+  expect(writeFileSync).not.toHaveBeenCalled()
+})
+
+it('passes the Linux configuration maintainer to the official Ubuntu package stage', async () => {
+  const { run, stages } = supervisor()
+  await packageTarget(parseDesktopPackageInvocation(['--deb'], 'linux', 'x64'),
+    { ...environment, DSH_DESKTOP_LINUX_MAINTAINER: 'Release Team <release@example.com>' }, run)
+  expect(stages.at(-1)).toBe(linuxDeb)
+  const stage = run.run.mock.calls.find(([stage]) => stage === linuxDeb)!
+  expect(stage[3].env).toMatchObject({ DSH_DESKTOP_LINUX_MAINTAINER: 'Release Team <release@example.com>', DSH_DESKTOP_UNSIGNED: '0' })
+  expect(writeFileSync).toHaveBeenCalledOnce()
+})
+
+it('records no release when the Ubuntu package stage fails', async () => {
+  const { run, stages } = supervisor(linuxDeb)
+  await expect(packageTarget(parseDesktopPackageInvocation(['--deb'], 'linux', 'x64'), environment, run)).rejects.toThrow('stage refused')
+  expect(stages.slice(-2)).toEqual(['exec tsx scripts/smoke-packaged-runtime.ts', linuxDeb])
+  expect(writeFileSync).not.toHaveBeenCalled()
 })
 
 it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('builds %s native addons before package and runtime preparation in every signing mode', async (target) => {

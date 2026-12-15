@@ -9,7 +9,7 @@ import {
   readDesktopBuildCommit,
   resolveDesktopBuildCommit,
 } from '../scripts/desktop-build-commit.mjs'
-import { probeDesktopToolchain } from '../scripts/desktop-toolchain-preflight.ts'
+import { probeDesktopToolchain, requireDesktopToolchain } from '../scripts/desktop-toolchain-preflight.ts'
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567'
 const directories: string[] = []
@@ -83,6 +83,27 @@ describe('desktop toolchain preflight', () => {
   it.skipIf(process.platform !== 'win32')('accepts the Windows Authenticode toolchain', async () => {
     const failures = await probeDesktopToolchain('win32', process.env)
     expect(failures.filter(failure => failure.tool === 'pwsh')).toEqual([])
+  })
+
+  it('requires dpkg-deb only when the run also assembles the Ubuntu package', async () => {
+    expect((await probeDesktopToolchain('linux', {})).map(failure => failure.tool)).not.toContain('dpkg-deb')
+    expect((await probeDesktopToolchain('linux', {}, { deb: false })).map(failure => failure.tool)).not.toContain('dpkg-deb')
+    const empty = await mkdtemp(join(tmpdir(), 'dsh-no-dpkg-'))
+    directories.push(empty)
+    const saved = { PATH: process.env.PATH, Path: process.env.Path }
+    try {
+      Object.assign(process.env, { PATH: empty, Path: empty })
+      const failures = await probeDesktopToolchain('linux', {}, { deb: true })
+      expect(failures.find(failure => failure.tool === 'dpkg-deb')?.detail).toContain('dpkg-deb 1.19 or newer')
+      await expect(requireDesktopToolchain('linux', {}, { deb: true })).rejects.toThrow('dpkg-deb: dpkg-deb 1.19 or newer')
+    }
+    finally {
+      Object.assign(process.env, saved)
+    }
+  })
+
+  it.skipIf(process.platform !== 'linux')('accepts the dpkg-deb of a Debian-based host for the Ubuntu package', async () => {
+    expect(await probeDesktopToolchain('linux', process.env, { deb: true })).toEqual([])
   })
 
   it('writes nothing into the working directory while probing', async () => {

@@ -15,6 +15,12 @@
  * must answer completely: the listing follows its pages, and a query that
  * cannot finish within the deadline falls back to the local scan rather than
  * numbering against a partial answer.
+ *
+ * Linux packages are handed over rather than uploaded, so there is no bucket
+ * to ask and the output directory is all there is. A cleared directory or
+ * another machine would restart that count below the package already
+ * installed, so a Linux index starts at the second of the day the build runs
+ * and rises from there; the clock is the only thing such a version depends on.
  */
 
 import { readdir } from 'node:fs/promises'
@@ -30,16 +36,23 @@ const LISTING_DEADLINE_MS = 8_000
 /** Objects one listing page may return. */
 const LISTING_PAGE_SIZE = 1000
 
-/** Artifact name electron-builder writes for one build, on either platform; unsigned and unnotarized builds add a suffix. */
-const ARTIFACT = /(?:^|\/)deepseek-harness-(?<version>.+)-(?:mac|win)-(?:arm64|x64)(?:-unsigned|-unnotarized)?\.(?:exe|dmg|zip)$/u
+/** Artifact name electron-builder writes for one build, on any platform; unsigned and unnotarized builds add a suffix. */
+const ARTIFACT = new RegExp(
+  '(?:^|/)deepseek-harness-(?<version>.+)-(?<platform>mac|win|linux)'
+  + '-(?:arm64|x64|x86_64)(?:-unsigned|-unnotarized)?\.(?:exe|dmg|zip|deb|AppImage)$', 'u')
+
+/** Platform token of the artifacts a target writes. */
+const ARTIFACT_PLATFORM = { 'win-x64': 'win', 'mac-arm64': 'mac', 'mac-x64': 'mac', 'linux-x64': 'linux' } as const
 
 /** Inputs that decide which versions are already taken. */
 export interface DesktopBuildVersionSuggestionOptions {
   readonly productVersion: string
   readonly target: DesktopPackageTargetName
   readonly environment: NodeJS.ProcessEnv
-  /** Date segment to number within; defaults to today where the build runs. */
+  /** Date segment to number within; defaults to the day of `clock`. */
   readonly date?: string
+  /** Time of the build, which numbers Linux packages; defaults to now where the build runs. */
+  readonly clock?: Date
   /** Directory electron-builder writes installers into for this build. */
   readonly artifactsRoot: string
 }
@@ -52,6 +65,15 @@ export interface DesktopBuildVersionSuggestionOptions {
 export function desktopBuildDateSegment(date: Date = new Date()): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   return `${String(date.getFullYear())}${month}${String(date.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * The smallest index a Linux build may take: the second of the day it runs.
+ * @param date - Time of the build.
+ * @returns Seconds since local midnight, which is never below an earlier build's index that day.
+ */
+function desktopBuildSecondOfDay(date: Date): number {
+  return date.getHours() * 3_600 + date.getMinutes() * 60 + date.getSeconds()
 }
 
 /**
@@ -71,13 +93,16 @@ function sequenceNumbers(versions: Iterable<string>, prefix: string): number[] {
 }
 
 /**
- * Read the versions one output directory already holds.
+ * Read the versions one output directory already holds for a target.
+ * @param target - Target whose artifacts count.
  * @param artifactsRoot - Directory electron-builder wrote installers into.
- * @returns Versions parsed from artifact names.
+ * @returns Versions parsed from the artifact names of that target's platform.
  */
-async function localVersions(artifactsRoot: string): Promise<string[]> {
+async function localVersions(target: DesktopPackageTargetName, artifactsRoot: string): Promise<string[]> {
   const entries = await readdir(artifactsRoot).catch(() => [])
-  return entries.map(entry => ARTIFACT.exec(entry)?.groups?.version)
+  return entries.map(entry => ARTIFACT.exec(entry))
+    .filter(match => match?.groups?.platform === ARTIFACT_PLATFORM[target])
+    .map(match => match?.groups?.version)
     .filter((version): version is string => version !== undefined && parse(version) !== null)
 }
 
@@ -87,6 +112,8 @@ async function localVersions(artifactsRoot: string): Promise<string[]> {
  * @returns Versions parsed from object names, or undefined when the bucket cannot be listed completely in time.
  */
 async function remoteVersions(options: DesktopBuildVersionSuggestionOptions): Promise<string[] | undefined> {
+  // No Linux build is uploaded from here, so no bucket holds its versions.
+  if (options.target === 'linux-x64') return undefined
   const platform = options.target === 'win-x64' ? 'win32' as const : 'darwin' as const
   const arch = options.target === 'mac-arm64' ? 'arm64' : 'x64'
   // An unconfigured destination has nothing to be unique against; an invalid one must not be mistaken for it.
@@ -123,7 +150,8 @@ async function remoteVersions(options: DesktopBuildVersionSuggestionOptions): Pr
         }),
       ])
       for (const key of page.keys) {
-        const version = ARTIFACT.exec(key)?.groups?.version
+        const groups = ARTIFACT.exec(key)?.groups
+        const version = groups?.platform === ARTIFACT_PLATFORM[options.target] ? groups.version : undefined
         if (version !== undefined && parse(version) !== null) versions.push(version)
       }
       marker = page.next
@@ -144,13 +172,16 @@ async function remoteVersions(options: DesktopBuildVersionSuggestionOptions): Pr
  * @returns A validated build version whose index is free.
  */
 export async function suggestDesktopBuildVersion(options: DesktopBuildVersionSuggestionOptions): Promise<string> {
-  const prefix = `${desktopBuildVersionPrefix(options.productVersion)}${options.date ?? desktopBuildDateSegment()}.`
+  const clock = options.clock ?? new Date()
+  const prefix = `${desktopBuildVersionPrefix(options.productVersion)}${options.date ?? desktopBuildDateSegment(clock)}.`
   const published = await remoteVersions(options)
-  const taken = published ?? await localVersions(options.artifactsRoot)
+  const taken = published ?? await localVersions(options.target, options.artifactsRoot)
   const used = sequenceNumbers(taken, prefix)
-  const next = used.length === 0 ? 1 : Math.max(...used) + 1
+  const first = used.length === 0 ? 1 : Math.max(...used) + 1
+  const next = options.target === 'linux-x64' ? Math.max(first, desktopBuildSecondOfDay(clock)) : first
   const suggestion = validateDesktopBuildVersion(`${prefix}${String(next)}`, options.productVersion)
   process.stdout.write(`desktop package: numbering ${suggestion} after ${String(used.length)} ${
-    published === undefined ? 'local artifact' : 'published build'}${used.length === 1 ? '' : 's'} for ${prefix}*\n`)
+    published === undefined ? 'local artifact' : 'published build'}${used.length === 1 ? '' : 's'} for ${prefix}*${
+    next > first ? ` and the build time ${String(desktopBuildSecondOfDay(clock))}` : ''}\n`)
   return suggestion
 }
