@@ -2,6 +2,8 @@
 
 [English](README.md) | 中文
 
+**Linux 非官方社区构建。** 本仓库由社区维护，DeepSeek 既不参与维护，也不为其背书。`linux` 分支在 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 之上为 Linux 桌面加入了打包支持：一个 Ubuntu 安装包（见 [Linux 的 Ubuntu 安装包](apps/desktop/packaging/README.zh.md#ubuntu-package)），以及跟随应用主题的窗口外观。源码按 MIT 许可证使用，见 [LICENSE](LICENSE)。
+
 DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的开源 agent harness（智能体框架）。
 
 它构建于**一切皆插件**的架构之上，由 [Cordis](https://github.com/cordiverse/cordis) 驱动，其设计参见论文 [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512)。
