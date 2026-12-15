@@ -2,6 +2,8 @@
 
 English | [中文](README.zh.md)
 
+**Unofficial community build for Linux.** The community maintains this repository; DeepSeek neither maintains nor endorses it. Its `linux` branch adds Linux desktop packaging to [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness): an Ubuntu package, described in [Ubuntu package for Linux](apps/desktop/packaging/README.md#ubuntu-package), whose update check points at the releases of this repository. The sources are used under the MIT License; see [LICENSE](LICENSE).
+
 DeepSeek Harness (`dsh`) is an open-source agent harness developed by [DeepSeek AI](https://deepseek.com).
 
 It is built on an **everything-is-a-plugin** architecture and powered by [Cordis](https://github.com/cordiverse/cordis), whose design is described in [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512).
