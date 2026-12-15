@@ -78,20 +78,49 @@ async function probeWindowsInstallerToolchain(environment: NodeJS.ProcessEnv): P
   return failures
 }
 
+async function probeDebPackaging(): Promise<string | undefined> {
+  try {
+    const { stdout } = await run('dpkg-deb', ['--version'], { windowsHide: true, timeout: 20_000 })
+    // Dpkg 1.21 names a "package archive backend"; earlier releases named a "package archive program".
+    const version = /package archive (?:backend|program) version (\d+)\.(\d+)/u.exec(stdout)
+    if (version === null) return `dpkg-deb did not report its version: ${JSON.stringify(stdout)}`
+    // --root-owner-group lets an unprivileged build write a package that installs as root; it arrived in 1.19.
+    if (Number(version[1]) < 1 || (Number(version[1]) === 1 && Number(version[2]) < 19)) {
+      return `dpkg-deb ${version[1]}.${version[2]} is older than 1.19, which introduced --root-owner-group`
+    }
+    return undefined
+  }
+  catch (error) {
+    return `dpkg-deb 1.19 or newer must be available on PATH: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+/** External tools that only selected packaging modes run. */
+export interface DesktopToolchainOptions {
+  /** The run also assembles the Ubuntu package. */
+  readonly deb?: boolean
+}
+
 /**
  * Probe every external tool one packaging run needs.
  * @param platform - Target platform; a Windows target already requires a Windows build host.
  * @param environment - Packaging environment used to locate Windows tooling.
+ * @param options - Additional tools of the selected packaging mode.
  * @returns Every probe that failed, empty when the host can run the packaging sequence.
  */
 export async function probeDesktopToolchain(
   platform: 'darwin' | 'win32' | 'linux',
   environment: NodeJS.ProcessEnv = process.env,
+  options: DesktopToolchainOptions = {},
 ): Promise<readonly DesktopToolchainProbeFailure[]> {
   const failures: DesktopToolchainProbeFailure[] = []
   const tar = await probeTar()
   if (tar !== undefined) failures.push({ tool: 'tar', detail: tar })
   if (platform === 'win32') failures.push(...await probeWindowsInstallerToolchain(environment))
+  if (options.deb) {
+    const deb = await probeDebPackaging()
+    if (deb !== undefined) failures.push({ tool: 'dpkg-deb', detail: deb })
+  }
   return failures
 }
 
@@ -99,13 +128,15 @@ export async function probeDesktopToolchain(
  * Probe the toolchain and fail with every problem the host has.
  * @param platform - Target platform; a Windows target already requires a Windows build host.
  * @param environment - Packaging environment used to locate Windows tooling.
+ * @param options - Additional tools of the selected packaging mode.
  * @returns Resolves when every probe passes.
  */
 export async function requireDesktopToolchain(
   platform: 'darwin' | 'win32' | 'linux',
   environment: NodeJS.ProcessEnv = process.env,
+  options: DesktopToolchainOptions = {},
 ): Promise<void> {
-  const failures = await probeDesktopToolchain(platform, environment)
+  const failures = await probeDesktopToolchain(platform, environment, options)
   if (failures.length === 0) return
   throw new Error(`desktop package: the build host cannot run this packaging sequence:\n${
     failures.map(failure => `  ${failure.tool}: ${failure.detail}`).join('\n')}`)

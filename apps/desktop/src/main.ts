@@ -6,7 +6,9 @@ import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-
 import { DesktopUpdateSettings, type DesktopUpdateConfigVersion } from './update-settings.ts'
 import { isDesktopUpdateChannel } from './settings-file.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
-import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
+import { installGtkThemeSync, type GtkThemeSync, type ThemePreference } from './gtk-theme.ts'
+import { loadGtkDarkPreference } from './gtk-settings.ts'
+import { WINDOWS_TITLEBAR_HEIGHT, hasPageCaption } from './windows-layout.ts'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -239,16 +241,30 @@ function developmentHostInspectPort(enabled: boolean): number | undefined {
   return port
 }
 
+/** Toolkit theme synchronization; created on Linux with the first applied preference. */
+let gtkTheme: GtkThemeSync | undefined
+
 /**
  * Opaque chrome fallback matching the built-in sidebar palette (the resolved
  * `--dsw-static-neutral-bluish-900` / `-50` tokens). An approximation for
- * custom themes: Windows captions use the renderer's measured palette over
- * windowsAppearance IPC. The Windows workspace base stays opaque and follows
- * the effective light/dark theme; macOS uses it only while minimized or hidden.
+ * custom themes: Windows and Linux captions use the renderer's measured palette over
+ * windowsAppearance IPC. The workspace base stays opaque and follows
+ * the effective light/dark theme on those platforms; macOS uses it only while minimized or hidden.
  * @returns the sidebar fill hex for the effective application color scheme.
  */
 function chromeFallbackFill(): string {
   return nativeTheme.shouldUseDarkColors ? '#1b1b1c' : '#f9fafb'
+}
+
+/**
+ * Carry the application's theme preference into Chromium and, on Linux, into the toolkit
+ * that paints popup menus and message boxes; the toolkit ignores `nativeTheme.themeSource`.
+ * @param preference - Theme the renderer now uses.
+ */
+function applyThemePreference(preference: ThemePreference): void {
+  nativeTheme.themeSource = preference
+  gtkTheme ??= process.platform === 'linux' ? installGtkThemeSync(nativeTheme, loadGtkDarkPreference) : undefined
+  gtkTheme?.set(preference)
 }
 
 /**
@@ -266,13 +282,14 @@ function platformLoginUrl(authorizeUrl: string): string {
 }
 
 function createWindow(preload: string, show = false, primary = false): BrowserWindow {
+  const pageCaption = hasPageCaption() && primary
   const window = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 520,
     minHeight: 600,
     show,
-    ...(process.platform === 'win32' && primary ? {
+    ...(pageCaption ? {
       backgroundColor: chromeFallbackFill(),
       titleBarStyle: 'hidden' as const,
       titleBarOverlay: { height: WINDOWS_TITLEBAR_HEIGHT, color: chromeFallbackFill(),
@@ -306,7 +323,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
     if (['http:', 'https:'].includes(new URL(url).protocol)) void shell.openExternal(url)
     return { action: 'deny' }
   })
-  if (process.platform === 'darwin' || process.platform === 'win32') {
+  if (process.platform === 'darwin' || pageCaption) {
     // Fullscreen hides native window controls; overlays drop their caption clearance.
     const sendFullscreen = (): void => {
       if (!window.isDestroyed()) window.webContents.send(DESKTOP_IPC.windowFullscreen, window.isFullScreen())
@@ -317,7 +334,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
     // current state so a fullscreen reload does not fall back to windowed CSS.
     window.webContents.on('did-finish-load', sendFullscreen)
   }
-  if (process.platform === 'win32' && primary) {
+  if (pageCaption) {
     const updateBackground = (): void => {
       if (!window.isDestroyed()) window.setBackgroundColor(chromeFallbackFill())
     }
@@ -925,7 +942,7 @@ async function main(): Promise<void> {
       || event.senderFrame !== mainWindow.webContents.mainFrame
       || !event.senderFrame.url.startsWith(`${SCHEME}://app/`)) return
     if (source !== 'light' && source !== 'dark' && source !== 'system') return
-    nativeTheme.themeSource = source
+    applyThemePreference(source)
   })
   ipcMain.handle(DESKTOP_IPC.localeBootstrap, async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame
@@ -1312,8 +1329,9 @@ async function main(): Promise<void> {
     { role: 'toggleDevTools', label: currentDesktopLocale().messages.toggleDevToolsMenu },
     { type: 'separator' },
     ...hideCommands,
+    // Linux opens this list from the page caption, so its quit command carries a localized label as well.
     { role: 'quit', ...(darwin ? { label: currentDesktopLocale().messages.quitApplication }
-      : process.platform === 'win32' ? { label: currentDesktopLocale().messages.exitApplication } : {}) },
+      : { label: currentDesktopLocale().messages.exitApplication }) },
   ]
   const devToolsF12Shortcut: MenuItemConstructorOptions = { role: 'toggleDevTools', visible: false, accelerator: 'F12' }
   const windowsDevToolsShortcuts: MenuItemConstructorOptions[] = [
@@ -1354,7 +1372,7 @@ async function main(): Promise<void> {
     ...(process.platform === 'win32' ? { icon: nativeImage.createFromPath(trayIconPath) } : {}),
   })
 
-  if (process.platform === 'win32') {
+  if (hasPageCaption()) {
     ipcMain.handle(DESKTOP_IPC.windowsMenu, (event, name: unknown, x: unknown, y: unknown) => {
       assertDesktopSender(event, ['app'])
       if (mainWindow === undefined || event.sender !== mainWindow.webContents
@@ -1471,7 +1489,7 @@ async function main(): Promise<void> {
     const window = mainWindow ?? createMainWindow()
     await navigateMain(applicationUrl)
     if (isQuitting() || recovery.active || window.isDestroyed()) return
-    if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())
+    if (hasPageCaption()) window.setBackgroundColor(chromeFallbackFill())
     if (activate) window.show()
     else window.showInactive()
     const wasInWorkspace = enteredWorkspace
@@ -1557,7 +1575,7 @@ async function main(): Promise<void> {
     if (quitting || recovery.active) return
     const state = await readWelcomeState()
     if (isQuitting() || backend.state.phase !== 'ready') return
-    nativeTheme.themeSource = state.themePreference
+    applyThemePreference(state.themePreference)
     locale = resolveDesktopStartupLocale(state.localePreference, systemLanguages)
     writeDesktopLocaleCache(app.getPath('userData'), locale.id)
     windowsLanguage = locale.id

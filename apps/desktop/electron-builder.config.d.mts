@@ -3,6 +3,7 @@ import type { AfterPackContext, BeforePackContext } from 'app-builder-lib'
 /** Electron-builder fields asserted by the Desktop release tests. */
 export interface DesktopElectronBuilderConfig {
   readonly appId: string
+  readonly productName: 'DeepSeek Harness'
   readonly copyright: string
   readonly artifactName: string
   readonly protocols: readonly [{ readonly name: 'DeepSeek Harness'; readonly schemes: readonly ['dsh'] }]
@@ -13,6 +14,12 @@ export interface DesktopElectronBuilderConfig {
   readonly extraMetadata: { readonly dshDesktopAppId: string }
   readonly asarUnpack: readonly string[]
   readonly extraResources: readonly { readonly from: string, readonly to: 'runtime' | 'icon.png' | 'tray.ico' }[]
+  readonly linux: {
+    readonly executableName: 'deepseek-harness'
+    readonly category: 'Development'
+    readonly icon: string
+    readonly target: readonly ['AppImage']
+  }
   readonly mac: {
     readonly extendInfo: {
       readonly CFBundleLocalizations: readonly string[]

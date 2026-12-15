@@ -6,10 +6,12 @@ import { needsWelcome, WELCOME_IPC } from '../src/welcome-api.ts'
 const electron = vi.hoisted(() => ({
   create: vi.fn<(options: unknown) => ReturnType<typeof createWindow>>(),
   root: '/desktop-app',
+  dark: false,
   handlers: new Map<string, (event: unknown, value?: unknown, attributes?: unknown) => Promise<unknown>>(),
 }))
 vi.mock('electron', () => ({
   app: { getAppPath: () => electron.root },
+  nativeTheme: { get shouldUseDarkColors() { return electron.dark } },
   BrowserWindow: vi.fn(function (options: unknown) { return electron.create(options) }),
   ipcMain: {
     handle: (name: string, handler: (event: unknown, value?: unknown, attributes?: unknown) => Promise<unknown>) => {
@@ -70,9 +72,21 @@ describe('desktop welcome window', () => {
       expect(options.titleBarOverlay).toMatchObject({ height: 42 })
     } else {
       expect(options.backgroundColor).toBe('#FFFFFF')
+      expect(options.titleBarStyle).toBe('hidden')
+      expect(options.titleBarOverlay).toEqual({ color: '#00000000', symbolColor: '#0F1115', height: 42 })
       expect(options.vibrancy).toBeUndefined()
       expect(options.backgroundMaterial).toBeUndefined()
     }
+  })
+
+  it.each([[false, '#FFFFFF', '#0F1115'], [true, '#18191c', '#f9fafb']] as const)('matches the Linux welcome base and window controls to the dark=%s theme', async (dark, background, symbol) => {
+    electron.dark = dark
+    const window = createWindow()
+    electron.create.mockReturnValue(window)
+    await openWelcomeWindow(resolveDesktopLocale('en'), operations)
+    expect(window.show).toHaveBeenCalledOnce()
+    expect(electron.create.mock.calls[0]![0]).toMatchObject({ backgroundColor: background,
+      titleBarOverlay: { color: '#00000000', symbolColor: symbol } })
   })
 
   it('waits for its local document and blocks renderer navigation', async () => {

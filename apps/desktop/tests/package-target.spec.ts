@@ -1,12 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   desktopElectronBuilderArguments,
   desktopElectronBuilderEnvironment,
   parseDesktopPackageInvocation,
   resolveDesktopPackageTarget,
+  resolveRequestedBuildVersion,
   withoutDesktopUploadCredentials,
   withoutWindowsSigningEnvironment,
 } from '../scripts/package-target.ts'
+import { suggestDesktopBuildVersion } from '../scripts/desktop-build-version-discovery.ts'
+
+vi.mock('../scripts/desktop-build-version-discovery.ts', () => ({ suggestDesktopBuildVersion: vi.fn(async () => '0.1.6-alpha.2.20260921.7') }))
 
 describe('desktop package target', () => {
   it('selects matching runtime and electron-builder architectures', () => {
@@ -24,8 +28,16 @@ describe('desktop package target', () => {
   it('builds official Ubuntu AppImages by default', () => {
     const invocation = parseDesktopPackageInvocation([], 'linux', 'x64')
     expect(invocation.unsigned).toBe(false)
+    expect(invocation.deb).toBe(false)
     expect(desktopElectronBuilderArguments(invocation.target, false)).toContain('--linux')
     expect(desktopElectronBuilderArguments(invocation.target, true)).toContain('--dir')
+  })
+
+  it('adds the Ubuntu package to the Linux target alone and never to preparation', () => {
+    expect(parseDesktopPackageInvocation(['--deb'], 'linux', 'x64').deb).toBe(true)
+    expect(parseDesktopPackageInvocation(['--unsigned', '--deb', '--dir'], 'linux', 'x64')).toMatchObject({ unsigned: true, deb: true, directory: true })
+    expect(() => { parseDesktopPackageInvocation(['--deb'], 'darwin', 'arm64') }).toThrow(/--deb requires the linux-x64 target/u)
+    expect(() => { parseDesktopPackageInvocation(['--deb', '--prepare-only'], 'linux', 'x64') }).toThrow(/--deb cannot use --prepare-only/u)
   })
 
   it('allows an Apple Silicon host to build the Intel target through Rosetta', () => {
@@ -152,6 +164,40 @@ describe('desktop package target', () => {
       DOWNLOAD_TEST_COS_BUCKET: 'test-download-bucket',
       DOWNLOAD_PROD_COS_BUCKET: 'production-download-bucket',
       DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
+    })
+  })
+})
+
+describe('build version of one packaging run', () => {
+  const productVersion = '0.1.6-alpha.2'
+  const numbered = '0.1.6-alpha.2.20260921.7'
+
+  afterEach(() => { vi.mocked(suggestDesktopBuildVersion).mockClear() })
+
+  it('numbers a local Linux package unless the command line names the version', async () => {
+    const local = (flags: string[]) => resolveRequestedBuildVersion(parseDesktopPackageInvocation(flags, 'linux', 'x64'), productVersion, {})
+    await expect(local(['--unsigned', '--deb', '--dir'])).resolves.toBe(numbered)
+    await expect(local(['--unsigned'])).resolves.toBe(numbered)
+    await expect(local(['--build-version', 'auto'])).resolves.toBe(numbered)
+    // A release keeps the product version unless it asks for a number or brings its own.
+    await expect(local([])).resolves.toBe(productVersion)
+    await expect(local(['--build-version', '0.1.6-alpha.2.20260921.3'])).resolves.toBe('0.1.6-alpha.2.20260921.3')
+    await expect(local(['--build-version', '0.1.6-alpha.2'])).resolves.toBe('0.1.6-alpha.2')
+    await expect(local(['--build-version', '0.1.7'])).rejects.toThrow(/must extend product version/u)
+    // Other platforms keep numbering only on request.
+    await expect(resolveRequestedBuildVersion(parseDesktopPackageInvocation(['--unsigned'], 'darwin', 'arm64'), productVersion, {}))
+      .resolves.toBe(productVersion)
+    await expect(resolveRequestedBuildVersion(parseDesktopPackageInvocation(['--unsigned', '--build-version', 'auto'], 'win32', 'x64'), productVersion, {}))
+      .resolves.toBe(numbered)
+  })
+
+  it('numbers after the artifacts of the directory this run writes, never against upload credentials', async () => {
+    await resolveRequestedBuildVersion(parseDesktopPackageInvocation(['--unsigned', '--deb', '--dir'], 'linux', 'x64'), productVersion, {
+      DOWNLOAD_TEST_COS_SECRET_ID: 'id', DSH_PACKAGING_PRESET: 'test',
+    })
+    expect(suggestDesktopBuildVersion).toHaveBeenCalledOnce()
+    expect(suggestDesktopBuildVersion).toHaveBeenCalledWith({
+      productVersion, target: 'linux-x64', environment: {}, artifactsRoot: expect.stringMatching(/linux-x64[/\\]unsigned-artifacts$/u),
     })
   })
 })

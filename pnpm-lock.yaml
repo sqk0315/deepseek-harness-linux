@@ -847,6 +847,9 @@ importers:
       electron-updater:
         specifier: ^6.8.9
         version: 6.8.9(supports-color@9.4.0)
+      koffi:
+        specifier: 3.1.1
+        version: 3.1.1
       semver:
         specifier: ^7.8.5
         version: 7.8.5
@@ -956,9 +959,6 @@ importers:
       js-yaml:
         specifier: ^4.3.2
         version: 4.3.2
-      koffi:
-        specifier: 3.1.1
-        version: 3.1.1
       node-api-headers:
         specifier: 1.9.0
         version: 1.9.0

@@ -21,6 +21,7 @@ description: "在本地或 Windows、macOS 或 Linux 的 GitHub Actions 工作�
 - [macOS 自托管打包](#macos-actions)
 - [未签名 Windows 测试安装包](#unsigned-windows-test-installer)
 - [无发布签名的本地 macOS DMG](#local-macos-dmg-without-release-signing)
+- [Linux 的 Ubuntu 安装包](#ubuntu-package)
 - [macOS 发布签名与诊断](#macos-release-signing)
 - [目录构建与准备](#directory-and-preparation)
 - [用回环 registry 安装本地 Official 包](#local-official-bundles-from-a-loopback-registry)
@@ -35,6 +36,8 @@ description: "在本地或 Windows、macOS 或 Linux 的 GitHub Actions 工作�
 安装锁定依赖后，从仓库根目录运行本地命令。本地构建使用平台命令，已注册的自托管 runner 使用对应平台的 Actions。test/production 部署与 signed/unsigned 模式分别选择。任何 Windows 签名构建或共享 runner 使用前，先阅读 [Windows 签名与 runner 运维](../windows-signing/README.zh.md#trust-and-isolation)。安装与打包分开进行；[发布](../publishing/README.zh.md)还需要单独的显式操作。
 
 在 Ubuntu x64 上，将 [Linux preset 样例](../config/linux-packaging/) 复制到配置目录的 `presets/test.env` 或 `presets/production.env` 并填写部署参数。运行 `DSH_PACKAGING_CONFIG_DIR="$HOME/.config/dsh-packaging" DSH_PACKAGING_PRESET=test DSH_DESKTOP_UPDATE_CHANNEL=nightly pnpm run package:desktop:linux:x64` 构建官方品牌 AppImage。未指定 preset 时，按同一样例配置 `apps/desktop/.env.linux`。x64 feed 文件名为 `<channel>-linux.yml`。Linux 留存与发布仅支持 test 环境的 nightly 渠道。Linux 无需签名或公证，运行时冒烟检查通过后会在目标的 `artifacts/` 目录中将 `linux-x64-release.json` 写在 AppImage 旁。追加 `--dir` 可生成解包应用，使用 `package:desktop:linux:x64:local`（等同于 `--unsigned`）可在 `unsigned-artifacts/` 中构建本地实验包。使用普通桌面用户启动 AppImage。如果 `unshare -Ur true` 探测用户命名空间失败，AppRun 会自动关闭 Chromium 进程沙箱。Linux Host 和安装后的 CLI 以 Electron Node 模式加载 `app.asar/dsh`。Linux x64 准备阶段校验 [sharp-electron 0.35.4-electron.1](https://github.com/janhapke/sharp-electron) 的 npm 归档包名、版本和 SHA-512，原生 addon 与 libvips 物理解包。该构建隔离了与 Linux Electron 加载的系统库冲突的 GLib 符号（[上游问题](https://github.com/electron/electron/issues/46323)）。待官方 sharp 构建在 Linux 成品 Electron 中通过 PNG 逐像素往返、图片附件及 Office 冒烟后，可移除 Linux 专用替换。
+
+如需面向 Ubuntu 22.04 的 Debian 安装包而非 AppImage，参见 [Linux 的 Ubuntu 安装包](#ubuntu-package)。
 
 为 Linux x64 Actions 工作流在 `DESKTOP_PUBLISH_RUNNERS` 中将 runner 名称映射到 `dsh-linux-package`和 `linux-x64`。在 runner 上安装 `zip`。手动运行时选择分支，填写专用的 32 位小写十六进制测试 release ID。工作流构建 test/nightly 包并在原机器留存。保留前会核对完成记录中的干净源码提交，以及 `nightly-linux.yml` 指定版本的 AppImage 大小和 SHA-512。
 
@@ -67,6 +70,8 @@ pnpm --dir apps/desktop run package:win:x64 --build-version 0.1.6-alpha.1.202609
 
 `--build-version auto` 会给出当天的下一个序号：读取目标 bucket 中已发布的对象，未配置 bucket 或列举未能在期限内完成时回退到本目标的本地输出目录。上传前请确认它打印的版本号；run script 会自行透传 `--`，打包入口两种写法都接受。
 
+本地 Linux 命令（`--unsigned`）在未指定 `--build-version` 时自行编号：`<产品版本>.<YYYYMMDD>.<当天的秒数>`，使用构建主机的时区，且不低于输出目录中已有的序号。Linux 安装包是直接交付而不上传的，因此让每个新构建高于已安装版本的是时钟而不是 bucket。要自行指定版本请传入 `--build-version`。
+
 production 发布使用产品版本本身，不传 `--build-version`。其上传成功后会把打包所用 commit 打成 `desktop-v<版本>` 标签；来自有改动工作区的构建不打标签，打标签失败也只打印手工命令，不会让已完成的上传变成失败。test 与本地构建有意不留标签，而所有产物的清单都记录 `dshBuildCommit` 与 `dshBuildDirty`，直接分发的构建同样可溯源。
 
 安装包独立于版本和发布环境内置 `DSH_DESKTOP_UPDATE_CHANNEL`（默认 `stable`，也可选择 `develop` 或 `nightly`）作为包内渠道标记；运行时由[桌面设置](../README.zh.md#local-desktop-settings)选择渠道。未保存渠道时，develop 包默认使用 `develop`，其他包默认使用 `stable`，仅 `nightly` 要求解锁资格，发布工作流也独立于该包内标记选择发布目标渠道。操作人员独立于版本后缀选择目标渠道；三个渠道均接受正式版本和预发布版本。稳定产品可生成 `-test.<date>.<sequence>` 构建，但该版本低于稳定基准，不能升级已安装的更高版本。保持自动降级关闭；稳定修复版需要提升产品版本。CI 版本选择与发布见 [CI 发布](../publishing/ci/README.zh.md#package-and-publish)。
@@ -83,7 +88,7 @@ macOS 和 Windows 未签名安装包使用与本地 Web 构建相同的本地化
 
 不选择机器 preset 时，打包、上传以及手动 macOS 签名检查（本地 macOS 未签名构建除外）使用 `apps/desktop/.env.windows` 或 `.env.macos`，由目标平台选择。复制对应的 [Windows 模板](../.env.windows.example) 或 [macOS 模板](../.env.macos.example)，填写本机配置；Git 忽略这两个本地文件，安装产物也不包含它们。发布字段只从选定的配置文件读取，不回退到系统或 shell 中的同名变量；`PATH`、代理和构建工具环境仍保留。发布版本是命令参数而非发布字段，上传从打包写下的完成记录中读取它。文件使用 UTF-8，支持 BOM；相对证书、SignTool、Apple API Key 和钥匙串路径以 `apps/desktop` 为基准，变量值不做 shell 展开，包含 `#` 或空格的密码需要引号。Windows CI 读取相同的机器 preset。
 
-每条打包命令在构建与下载前检查应用 ID 以及该模式需要的更新与签名配置，随后探测本次运行要用的外部工具：归档读取工具，以及 Windows 目标的安装器编译器。macOS 检查身份、Team ID、一套完整公证凭据、`CSC_LINK` 指定的可读本地 p12 文件、显式配置的 `CSC_KEY_PASSWORD`，以及引用的 API Key 和钥匙串文件；Windows 检查公开代码签名证书、SignTool 文件、容器名称和 PIN 格式。仅准备 Windows 资源以及两个平台上的显式未签名打包均不要求签名凭据。配置检查不验证 PIN 是否正确、Token 是否登录、钥匙串是否解锁或 Apple 是否接受凭据；实际签名与公证负责这些检查。未选择机器 preset 时，`--build-version auto` 会访问目标 bucket，`--check` 下同样如此。单独运行相同检查：
+每条打包命令在构建与下载前检查应用 ID 以及该模式需要的更新与签名配置，随后探测本次运行要用的外部工具：归档读取工具、Windows 目标的安装器编译器，以及 Ubuntu 安装包所需的 `dpkg-deb`。macOS 检查身份、Team ID、一套完整公证凭据、`CSC_LINK` 指定的可读本地 p12 文件、显式配置的 `CSC_KEY_PASSWORD`，以及引用的 API Key 和钥匙串文件；Windows 检查公开代码签名证书、SignTool 文件、容器名称和 PIN 格式。仅准备 Windows 资源以及两个平台上的显式未签名打包均不要求签名凭据。配置检查不验证 PIN 是否正确、Token 是否登录、钥匙串是否解锁或 Apple 是否接受凭据；实际签名与公证负责这些检查。未选择机器 preset 时，`--build-version auto` 会访问目标 bucket，`--check` 下同样如此。单独运行相同检查：
 
 ```sh
 pnpm --dir apps/desktop run check:package
@@ -213,6 +218,22 @@ pnpm run package:desktop:mac:x64:unsigned
 添加 `--check` 仅验证本地配置和工具而不构建，或添加 `--dir` 只生成解包应用。DMG 路径为 `apps/desktop/.desktop-build/targets/<target>/unsigned-artifacts/deepseek-harness-<version>-mac-<arch>-unsigned.dmg`。所有检查通过后，命令打印 `DMG:` 及其绝对路径。打开后将应用复制到本地测试目录。
 
 这些命令忽略 `.env.macos` 和继承的发布配置，使用 `com.deepseek.harness` 作为应用 ID，并省略自动更新和强制更新配置。构建工具、标准网络代理与 `DSH_DESKTOP_NPM_REGISTRY` 仍可从 shell 提供。它们跳过 Developer ID 签名、Apple 公证、临时签名钥匙串和公证代理修改。Electron 使用无需证书的本地 ad-hoc 签名，以便修改后的可执行文件能够运行；DMG 不签名。准备阶段和组装后的应用仍执行运行时完整性与冒烟检查。本地构建不生成更新源、ZIP 或发布完成记录，上传命令无法发布这些产物。macOS 可能要求在“系统设置 → 隐私与安全性”中批准打开未经公证的应用。这类构建不放入 Computer Use helper，Computer Use 准备时会报告 helper 缺失。
+
+<a id="ubuntu-package"></a>
+
+## Linux 的 Ubuntu 安装包
+
+在 Linux x64 打包命令后追加 `--deb`，即可在该命令的其他产物之外构建面向 Ubuntu 22.04 的 Debian 安装包。在仓库根目录运行：
+
+```sh
+pnpm run package:desktop:linux:x64:deb:local
+```
+
+该命令等同于 `package:desktop:linux:x64:local --deb --dir`：无需配置文件，在与 AppImage 相同的构建、运行时准备和运行时冒烟检查通过后，写入 `apps/desktop/.desktop-build/targets/linux-x64/unsigned-artifacts/deepseek-harness-<version>-linux-x86_64-unsigned.deb`。所有检查通过后，命令打印 `DEB:` 及其绝对路径。`pnpm run package:desktop:linux:x64:deb` 构建带官方品牌的正式安装包，写入目标的 `artifacts/` 目录。它像官方 AppImage 一样读取 Linux preset，并额外要求 `DSH_DESKTOP_LINUX_MAINTAINER`，即 `Name <email>` 形式的 Debian 维护者；构建前先与发布负责人确认该值。追加 `--check` 仅验证所选模式的配置和工具而不构建。
+
+使用 `sudo apt install ./deepseek-harness-<version>-linux-x86_64-unsigned.deb` 安装。每次本地构建都带有自己的版本号，例如 `0.3.0-rc.2.20261215.36930`，因此该命令会原地升级已安装的较旧构建；`sudo dpkg -i` 同样接受这个文件。安装包位于只有所有者可进入的家目录（Ubuntu 的默认设置）时，apt 会提示它以 root 而不是 `_apt` 用户读取该文件；这条提示无害，先把文件复制到 `/var/tmp`，或加上 `-o APT::Sandbox::User=root`，即可避免。重新启动应用前先完全退出正在运行的实例，它仍持有上一次安装的文件。安装包将应用安装到 `/opt/deepseek-harness/`，将命令链接到 `/usr/bin/deepseek-harness`，并注册应用菜单项、`dsh://` scheme 的处理器和 hicolor 主题的图标；许可证与第三方声明安装到 `/usr/share/doc/deepseek-harness`。`Depends` 列出应用从系统链接的每个共享库在 Ubuntu 22.04 中所属的包，读取自打包目录树的 ELF 头；目录树链接了没有对应记录的库时，打包停止。`Recommends` 列出可选功能所需的包，例如硬件加速渲染、桌面通知和钥匙串。Chromium 沙箱 helper 保留 setuid 位，供 Chromium 在不允许非特权用户命名空间的桌面上使用。
+
+安装包不携带更新源：electron-updater 在 Linux 上只能替换 AppImage，因此已安装的包不报告更新，升级通过安装更新的包完成。形如 `0.3.0-rc.2.20261215.36930` 的构建版本转换为 Debian 版本 `0.3.0~rc.2.20261215.36930`：它高于产品版本 `0.3.0~rc.2`，低于下一个预发布版本和正式版本 `0.3.0`，因此之后的官方包可以升级它。在带编号的本地构建之上安装不带后缀的产品版本属于降级，`apt` 会拒绝；仅这种情况请使用 `sudo dpkg -i`。编号取决于构建主机的时钟，时钟回拨到已安装构建之前时，得到的版本不会被 `apt` 视为升级。构建主机需要 1.19 或更高版本的 `dpkg-deb`，压缩应用目录树需要数分钟。
 
 <a id="macos-release-signing"></a>
 

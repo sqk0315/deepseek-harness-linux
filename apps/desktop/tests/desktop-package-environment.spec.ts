@@ -42,6 +42,39 @@ describe('Desktop local packaging configuration', () => {
     })
   })
 
+  it('takes the Ubuntu package maintainer from the Linux configuration, never from the ambient shell, and keeps it for a local package', async () => {
+    await withDirectory(async (directory) => {
+      const parent = { DSH_DESKTOP_LINUX_MAINTAINER: 'Ambient Maintainer <ambient@example.com>' }
+      const file = join(directory, '.env.linux')
+      await writeFile(file, 'DSH_DESKTOP_LINUX_MAINTAINER=Release Team <release@example.com>\n')
+      expect(loadDesktopPackageEnvironment('linux', parent, directory).DSH_DESKTOP_LINUX_MAINTAINER).toBe('Release Team <release@example.com>')
+      await writeFile(file, '')
+      expect(loadDesktopPackageEnvironment('linux', parent, directory)).not.toHaveProperty('DSH_DESKTOP_LINUX_MAINTAINER')
+      expect(localUnsignedPackageEnvironment(parent).DSH_DESKTOP_LINUX_MAINTAINER).toBe('Ambient Maintainer <ambient@example.com>')
+      await mkdir(join(directory, 'presets'))
+      await writeFile(join(directory, 'presets', 'test.env'),
+        `DSH_DESKTOP_APP_ID=${RELEASE.DSH_DESKTOP_APP_ID}\nDSH_DESKTOP_AUTO_UPDATE_ENV=test\nDSH_DESKTOP_LINUX_MAINTAINER=Release Team <release@example.com>\n`)
+      const preset = loadDesktopPackageEnvironment('linux', { DSH_PACKAGING_PRESET: 'test', DSH_PACKAGING_CONFIG_DIR: directory }, directory)
+      expect(preset.DSH_DESKTOP_LINUX_MAINTAINER).toBe('Release Team <release@example.com>')
+      await writeFile(join(directory, '.env.windows'), '')
+      expect(loadDesktopPackageEnvironment('win32', parent, directory)).not.toHaveProperty('DSH_DESKTOP_LINUX_MAINTAINER')
+    })
+  })
+
+  it('requires the Ubuntu package maintainer of an official package before preparation', () => {
+    const LINUX = { platform: 'linux', arch: 'x64' } as const
+    const official = { ...RELEASE, DSH_DESKTOP_AUTO_UPDATE_ENV: 'test' }
+    expect(() => { validateDesktopPackageEnvironment(official, LINUX, { deb: true }) }).toThrow('DSH_DESKTOP_LINUX_MAINTAINER')
+    expect(() => { validateDesktopPackageEnvironment({ ...official, DSH_DESKTOP_LINUX_MAINTAINER: 'Release Team' }, LINUX, { deb: true }) })
+      .toThrow('"Name <email>"')
+    expect(() => {
+      validateDesktopPackageEnvironment({ ...official, DSH_DESKTOP_LINUX_MAINTAINER: 'Release Team <release@example.com>' }, LINUX, { deb: true })
+    }).not.toThrow()
+    expect(() => { validateDesktopPackageEnvironment(official, LINUX) }).not.toThrow()
+    const local = localUnsignedPackageEnvironment({})
+    expect(() => { validateDesktopPackageEnvironment(local, LINUX, { unsigned: true, deb: true }) }).not.toThrow()
+  })
+
   it('loads file-owned compression and defaults to fast Windows archive compression', async () => {
     expect(resolveWindowsPackageSettings({}).compressionLevel).toBe(3)
     await withDirectory(async (directory) => {

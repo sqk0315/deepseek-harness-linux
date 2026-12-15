@@ -28,6 +28,21 @@ vi.mock('../src/shared-texture/main.ts', () => ({
   createDesktopSharedTextures: () => ({ channel: { attach: () => () => false }, reset: sharedTextures.reset, dispose: async () => {} }),
 }))
 
+// GTK theme access goes through FFI; the tests drive a toolkit whose backend can rewrite it.
+const toolkit = vi.hoisted(() => {
+  let value = false
+  const writes: boolean[] = []
+  return {
+    writes,
+    backend(dark: boolean): void { value = dark },
+    preference: {
+      read: () => value,
+      write: (dark: boolean) => { writes.push(dark); value = dark },
+    },
+  }
+})
+vi.mock('../src/gtk-settings.ts', () => ({ loadGtkDarkPreference: () => toolkit.preference }))
+
 vi.mock('../src/web-document.ts', () => ({
   serveWebDocument: vi.fn(), forwardWebRequest: vi.fn(),
   removeLegacyHostCookies: harness.removeLegacyHostCookies,
@@ -232,7 +247,7 @@ const harness = await vi.hoisted(async () => {
   const shellDialog = { isOpen: false, focus: vi.fn() }
   return {
     failWindow(error: Error) { windowFailure = error },
-    windows, views, hosts, handlers, app, FakeWindow, FakeView, FakeHost, powerMonitor, nativeTheme, analytics,
+    windows, views, hosts, handlers, app, FakeWindow, FakeView, FakeHost, powerMonitor, nativeTheme, analytics, toolkit,
     trays, FakeTray, backgroundNotice, shellDialog,
     menu, popup, socketHeaders: vi.fn(), connectWelcome: vi.fn(), removeLegacyHostCookies: vi.fn(async () => {}), hostCookies: {},
     loginShell, readLoginShell, updateCheck, updateDownload, updateInstall,
@@ -308,6 +323,8 @@ const harness = await vi.hoisted(async () => {
       updateInstall.mockReset().mockImplementation(async () => updateState)
       nativeTheme.removeAllListeners()
       nativeTheme.themeSource = 'system'; nativeTheme.shouldUseDarkColors = false
+      toolkit.writes.length = 0
+      toolkit.backend(false)
       preparing = deferred(); prepared = deferred(); hostStarted = deferred()
       navigated = deferred(); dialogShown = deferred(); quitCompleted = deferred()
       policyBlocked = deferred()
@@ -1235,7 +1252,7 @@ describe('desktop main startup', () => {
     }
   })
 
-  it.each(['darwin', 'win32', 'linux'] as const)('limits native titlebar styling to macOS on %s', async (platform) => {
+  it.each(['darwin', 'win32', 'linux'] as const)('styles the main window title bar for %s', async (platform) => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -1243,30 +1260,34 @@ describe('desktop main startup', () => {
     expect(window.urls).toEqual(['dsh-app://app/'])
     if (platform === 'darwin') {
       expect(window.options).toMatchObject({ titleBarStyle: 'hiddenInset', vibrancy: 'sidebar', backgroundColor: '#00000000', acceptFirstMouse: true })
-    } else if (platform === 'win32') {
-      expect(window.options).toMatchObject({ titleBarStyle: 'hidden', titleBarOverlay: { height: WINDOWS_TITLEBAR_HEIGHT } })
+    } else {
+      // Electron's Linux title bar and menu bar keep the system GTK theme, so Linux paints the caption like Windows.
+      expect(window.options).toMatchObject({ titleBarStyle: 'hidden', backgroundColor: '#f9fafb',
+        titleBarOverlay: { height: WINDOWS_TITLEBAR_HEIGHT, color: '#f9fafb', symbolColor: '#0f1115' } })
       expect(window.options).not.toHaveProperty('vibrancy')
+    }
+    if (platform === 'win32') {
       expect(harness.menu.mock.calls[0]![0]).toEqual([
         { role: 'toggleDevTools', visible: false },
         { role: 'toggleDevTools', visible: false, accelerator: 'F12' },
       ])
-    } else {
-      expect(window.options).not.toHaveProperty('backgroundColor')
-      expect(window.options).not.toHaveProperty('titleBarStyle')
-      expect(window.options).not.toHaveProperty('vibrancy')
     }
     expect(harness.hosts).toHaveLength(0)
   })
 
-  it.each([[false, '#f9fafb'], [true, '#1b1b1c']] as const)('paints the Windows workspace in its startup palette (dark=%s)', async (dark, color) => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+  it.each([
+    ['win32', false, '#f9fafb'], ['win32', true, '#1b1b1c'],
+    ['linux', false, '#f9fafb'], ['linux', true, '#1b1b1c'],
+  ] as const)('paints the %s workspace in its startup palette (dark=%s)', async (platform, dark, color) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
     harness.nativeTheme.shouldUseDarkColors = dark
     await import('../src/main.ts')
     await harness.preparing.promise
-    expect(harness.windows[0]!.options).toMatchObject({ backgroundColor: color })
+    const window = harness.windows[0]!
+    expect(window.options).toMatchObject({ backgroundColor: color, titleBarOverlay: { color } })
   })
 
-  describe.each(['win32', 'darwin'] as const)('Host theme on %s', (platform) => {
+  describe.each(['win32', 'darwin', 'linux'] as const)('Host theme on %s', (platform) => {
     it.each([
       ['light', true, '#f9fafb'], ['dark', false, '#1b1b1c'],
       ['system', true, '#1b1b1c'], ['system', false, '#f9fafb'],
@@ -1283,8 +1304,10 @@ describe('desktop main startup', () => {
       host.fetch.mockResolvedValue(Response.json({ hasApiKey: true, localePreference: null, themePreference: source }))
       window.show.mockImplementation(() => {
         expect(harness.nativeTheme.themeSource).toBe(source)
-        if (platform === 'win32') expect(window.setBackgroundColor).toHaveBeenLastCalledWith(color)
+        if (platform !== 'darwin') expect(window.setBackgroundColor).toHaveBeenLastCalledWith(color)
         else expect(window.options).toMatchObject({ backgroundColor: '#00000000', vibrancy: 'sidebar' })
+        // Only Linux has a toolkit to inform, and only a forced theme writes to it.
+        expect(harness.toolkit.writes).toEqual(platform === 'linux' && source !== 'system' ? [source === 'dark'] : [])
       })
       host.ready.resolve()
       await Promise.resolve(invoke(DESKTOP_IPC.boot))
@@ -1293,7 +1316,8 @@ describe('desktop main startup', () => {
     })
   })
 
-  it('tracks effective appearance changes and removes the listener when closed', async () => {
+  it.each(['win32', 'linux'] as const)('tracks effective appearance changes and removes the listener when closed on %s', async (platform) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
     await import('../src/main.ts')
     await harness.preparing.promise
     const window = harness.windows[0]!
@@ -1322,6 +1346,32 @@ describe('desktop main startup', () => {
     expect(harness.nativeTheme.themeSource).toBe('dark')
   })
 
+  it('keeps the toolkit on the application theme through renderer changes on linux', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    host.fetch.mockResolvedValue(Response.json({ hasApiKey: true, localePreference: null, themePreference: 'dark' }))
+    host.ready.resolve()
+    await Promise.resolve(invoke(DESKTOP_IPC.boot))
+    await vi.waitFor(() => { expect(harness.windows[0]!.show).toHaveBeenCalledOnce() })
+    expect(harness.toolkit.writes).toEqual([true])
+    // The toolkit backend re-applies the system value; the update puts the preference back.
+    harness.toolkit.backend(false)
+    harness.nativeTheme.emit('updated')
+    await vi.waitFor(() => { expect(harness.toolkit.writes).toEqual([true, true]) })
+    const listener = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.nativeThemeSet)![1]
+    const window = harness.windows[0]!
+    const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
+    listener(event, 'light')
+    expect(harness.toolkit.writes.at(-1)).toBe(false)
+    listener(event, 'system')
+    expect(harness.toolkit.writes.slice(-2)).toEqual([false, false])
+    expect(harness.toolkit.preference.read()).toBe(false)
+  })
+
   it('serves packaged shell documents instead of rejecting the shell origin', async () => {
     const { serveWebDocument } = await import('../src/web-document.ts')
     vi.mocked(serveWebDocument).mockResolvedValue(new Response('shell document'))
@@ -1334,7 +1384,7 @@ describe('desktop main startup', () => {
     expect((await handler(new Request('dsh-app://foreign/index.html'))).status).toBe(404)
   })
 
-  it.each(['darwin', 'win32'] as const)('relays the %s fullscreen state on transitions and after each load', async (platform) => {
+  it.each(['darwin', 'win32', 'linux'] as const)('relays the %s fullscreen state on transitions and after each load', async (platform) => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -1355,16 +1405,6 @@ describe('desktop main startup', () => {
     window.destroyed = true
     window.emit('enter-full-screen')
     expect(sent()).toHaveLength(relayed)
-  })
-
-  it.each(['linux'] as const)('registers no fullscreen relay on %s', async (platform) => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
-    await import('../src/main.ts')
-    await harness.preparing.promise
-    const window = harness.windows[0]!
-    window.emit('enter-full-screen')
-    window.webContents.emit('did-finish-load')
-    expect(window.webContents.send.mock.calls.filter(([channel]) => channel === DESKTOP_IPC.windowFullscreen)).toHaveLength(0)
   })
 
   it('covers the macOS vibrancy reattach gap with an opaque base while minimized or hidden', async () => {
@@ -1409,8 +1449,8 @@ describe('desktop main startup', () => {
     expect(window.setBackgroundColor).not.toHaveBeenCalled()
   })
 
-  it('follows confirmed language and primary document palette without trusting other frames', async () => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+  it.each(['win32', 'linux'] as const)('follows confirmed language and primary document palette without trusting other frames on %s', async (platform) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
     await import('../src/main.ts')
     await harness.preparing.promise
     const window = harness.windows[0]!
@@ -1421,12 +1461,16 @@ describe('desktop main startup', () => {
     harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.localeChanged)![1](event, 'zh')
     listener(event, 'zh-CN', 'rgb(249, 250, 251)', '#0f1115')
     expect(window.setTitleBarOverlay).toHaveBeenCalledWith({ color: 'rgb(249, 250, 251)', symbolColor: '#0f1115' })
+    // Only Windows lacks role labels of its own; the other caption platforms leave them to Electron.
+    const copy = platform === 'win32' ? { role: 'copy', enabled: true, label: '复制', accelerator: '' }
+      : { role: 'copy', enabled: true, accelerator: '' }
     window.webContents.emit('context-menu', {}, { isEditable: false, selectionText: 'text', editFlags: { canCopy: true } })
-    expect(harness.menu.buildFromTemplate).toHaveBeenLastCalledWith([{ role: 'copy', enabled: true, label: '复制', accelerator: '' }])
+    expect(harness.menu.buildFromTemplate).toHaveBeenLastCalledWith([copy])
     harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.localeChanged)![1](event, 'en')
     listener(event, 'en', '#1b1b1c', '#f9fafb')
     window.webContents.emit('context-menu', {}, { isEditable: false, selectionText: 'text', editFlags: { canCopy: true } })
-    expect(harness.menu.buildFromTemplate).toHaveBeenLastCalledWith([{ role: 'copy', enabled: true, label: 'Copy', accelerator: '' }])
+    expect(harness.menu.buildFromTemplate).toHaveBeenLastCalledWith(platform === 'win32'
+      ? [{ role: 'copy', enabled: true, label: 'Copy', accelerator: '' }] : [copy])
     window.setTitleBarOverlay.mockClear()
     listener(event, 'en', 'url(file:///bad)', '#fff')
     expect(window.setTitleBarOverlay).not.toHaveBeenCalled()
@@ -1462,8 +1506,8 @@ describe('desktop main startup', () => {
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).message).toBe(zh.fatalSummary)
   })
 
-  it('maps Windows caption menus to localized native commands and rejects foreign popup requests', async () => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+  it.each(['win32', 'linux'] as const)('maps caption menus to localized native commands and rejects foreign popup requests on %s', async (platform) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
     await import('../src/main.ts')
     await harness.preparing.promise
     const window = harness.windows[0]!
@@ -1478,7 +1522,8 @@ describe('desktop main startup', () => {
     expect(() => handler(event, 'application', NaN, 34)).toThrow('invalid popup request')
     const application = handler(event, 'application', 48, 34)
     expect(harness.menu.buildFromTemplate.mock.lastCall![0].map(item => item.label ?? item.type)).toEqual([
-      '关于 DeepSeek Harness', 'separator', '设置…', 'separator', '检查更新…', '管理 dsh 命令…', 'separator', zh.toggleDevToolsMenu, 'separator', '退出',
+      '关于 DeepSeek Harness', 'separator', '设置…', 'separator', '检查更新…',
+      ...platform === 'win32' ? ['管理 dsh 命令…'] : [], 'separator', zh.toggleDevToolsMenu, 'separator', '退出',
     ])
     expect(harness.popup.mock.lastCall![0]).toMatchObject({ window, x: 48, y: 34 })
     expect(harness.popup.mock.lastCall![0].callback).toBeTypeOf('function')

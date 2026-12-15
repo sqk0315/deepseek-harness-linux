@@ -12,17 +12,17 @@
   en: e14684546258a021
   zh: 45d3ad907ac991e5
 /desktop-packaging/table-of-contents:
-  en: b0f12f6df70ce59e
-  zh: ebdce941d926e9f3
+  en: 542a1e516a07350f
+  zh: 88cc46dcc63b3377
 /desktop-packaging/choose-a-build-path:
-  en: a910dcde9b562c3f
-  zh: d61429eebc27446f
+  en: 0a3f7e4bc92219ec
+  zh: 115cdc06acb54a75
 /desktop-packaging/release-versions:
-  en: bd8a3a8dbb8dc607
-  zh: 8ab206905804ee93
+  en: 78e3f6bb9d66ccf2
+  zh: 16e8d95dfe495351
 /desktop-packaging/configuration-and-local-builds:
-  en: d52bade2ac12516b
-  zh: 655a9ea25ab83515
+  en: 76403da46f30684f
+  zh: 95a96ec2312dd03e
 /desktop-packaging/linux-runner-vm-operations:
   en: 7e46eb98e5a1a8a6
   zh: 5db278b0e061a739
@@ -39,8 +39,11 @@
   en: 3430e2cb5541068f
   zh: 50d72271b5a6106a
 /desktop-packaging/local-macos-dmg-without-release-signing:
-  en: 1146bbc11be43960
-  zh: 7c13543a0513c059
+  en: d1e42b21f5e0a10a
+  zh: 7f3a4504611eb271
+/desktop-packaging/ubuntu-package-for-linux:
+  en: cd2fc53be9196920
+  zh: db9763e80518c3cf
 /desktop-packaging/macos-release-signing-and-diagnostics:
   en: 5112146456cbf925
   zh: 17ed5833357559f3
