@@ -41,7 +41,7 @@
     "@deepseek-ai/schemastery": "workspace:~",
     "@deepseek-ai/dsh-timeout": "workspace:*",
     "zod": "4.6.6",
-    "sherpa-onnx-node": "1.13.8"
+    "sherpa-onnx-node": "2.0.1"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
