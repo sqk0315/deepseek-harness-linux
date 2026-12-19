@@ -1,0 +1,7 @@
+version: 0.3.0-rc.4.20261220.76
+releaseDate: '2026-12-19T16:11:28.589Z'
+path: deepseek-harness-0.3.0-rc.4.20261220.76-linux-x86_64-unsigned.deb
+files:
+  - url: https://github.com/sqk0315/deepseek-harness-linux/releases/download/v0.3.0-rc.4.20261220.76/deepseek-harness-0.3.0-rc.4.20261220.76-linux-x86_64-unsigned.deb
+    sha512: KkHVlzxJLu5SfR1W9wVn7VT8P+C3H6E0GgaX/re7CxkkurRrPkkhI+UoLoCA8gqwF/ewONfhTBOqCZ6b7u3Rrg==
+    size: 334194342
