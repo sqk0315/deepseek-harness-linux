@@ -41,6 +41,8 @@ const ICON_SIZES = [16, 32, 48, 64, 128, 256, 512] as const
 const ICON_SOURCE = join(APP_ROOT, 'resources', 'icon-windows.png')
 /** Chromium helper that isolates renderer processes where user namespaces are unavailable; it needs the setuid bit. */
 const SANDBOX_HELPER = 'chrome-sandbox'
+/** File electron-updater reads to select its Linux updater, which the deb target of electron-builder writes as well. */
+const PACKAGE_TYPE_FILE = 'package-type'
 /** Directory of the package documentation, which Debian policy fixes below `/usr/share/doc`. */
 const DOCUMENTATION = `usr/share/doc/${LINUX_PACKAGE_NAME}`
 /** Prefix of the staging directory that packaging creates beside the directory that receives the archive. */
@@ -411,7 +413,9 @@ export function assertLinuxPackageEntries(contents: readonly string[]): void {
   require(`usr/bin/${LINUX_PACKAGE_NAME} -> ${LINUX_INSTALL_DIRECTORY}/${LINUX_PACKAGE_NAME}`, 'lrwxrwxrwx')
   require(`usr/share/applications/${LINUX_PACKAGE_NAME}.desktop`, '-rw-r--r--')
   require(`${DOCUMENTATION}/copyright`, '-rw-r--r--')
-  // The update hand-off reads both: the feed enables the check, and the marker names the installation a package manager owns.
+  // The package identity selects the updater that checks outside an AppImage, the feed enables the check, and the
+  // marker names the installation a package manager owns.
+  require(`${payload}/resources/${PACKAGE_TYPE_FILE}`, '-rw-r--r--')
   require(`${payload}/resources/app-update.yml`, '-rw-r--r--')
   require(`${payload}/resources/${DEB_INSTALLATION_FILE}`, '-rw-r--r--')
   for (const size of ICON_SIZES) require(`usr/share/icons/hicolor/${size}x${size}/apps/${LINUX_PACKAGE_NAME}.png`, '-rw-r--r--')
@@ -520,8 +524,17 @@ export function renderDebInstallation(releasesUrl: string): string {
 }
 
 /**
+ * Package identity electron-updater reads when it selects its Linux updater. Without it the library assumes an AppImage
+ * and its updater refuses to check outside one; `deb` selects the updater that checks every packaged installation.
+ * @returns Contents of the packaged `package-type`.
+ */
+export function renderPackageType(): string {
+  return 'deb\n'
+}
+
+/**
  * Add the files that integrate the application into the desktop: a command link, the application menu entry, icons,
- * license documents, the update feed, the installation marker, and the maintainer scripts.
+ * license documents, the update feed, the installation marker, the package identity, and the maintainer scripts.
  * @param stage - Staging root that becomes the root directory of the package.
  * @param homepage - Project home page that the copyright file names as its source.
  * @param feedUrl - Base URL of the update feed the package carries.
@@ -536,6 +549,7 @@ async function writeDesktopIntegration(stage: string, homepage: string, feedUrl:
   await write(join(stage, 'usr', 'share', 'applications', `${LINUX_PACKAGE_NAME}.desktop`), renderDesktopEntry())
   await write(join(stage, 'opt', LINUX_PACKAGE_NAME, 'resources', 'app-update.yml'), renderAppUpdateYaml(feedUrl))
   await write(join(stage, 'opt', LINUX_PACKAGE_NAME, 'resources', DEB_INSTALLATION_FILE), renderDebInstallation(LINUX_RELEASES_URL))
+  await write(join(stage, 'opt', LINUX_PACKAGE_NAME, 'resources', PACKAGE_TYPE_FILE), renderPackageType())
   for (const size of ICON_SIZES) {
     const icon = join(stage, 'usr', 'share', 'icons', 'hicolor', `${size}x${size}`, 'apps', `${LINUX_PACKAGE_NAME}.png`)
     await mkdir(dirname(icon), { recursive: true })
@@ -560,8 +574,9 @@ async function stagePackage(stage: string, application: string, homepage: string
   await assertPackageableTree(application)
   const payload = join(stage, 'opt', LINUX_PACKAGE_NAME)
   await cp(application, payload, { recursive: true, verbatimSymlinks: true })
-  // electron-updater replaces an AppImage in place and nothing else. A package manager owns this installation,
-  // so the packaged feed carries only the metadata that directs the user to the next package.
+  // The unpacked tree carries the feed of the AppImage. A package manager owns this installation, so the package
+  // carries its own feed, whose newer package the application offers from its release page, and names itself a Debian
+  // package, which selects the updater that checks outside an AppImage.
   await rm(join(payload, 'resources', 'app-update.yml'), { force: true })
   await writeDesktopIntegration(stage, homepage, feedUrl)
   const tree = await collectTree(stage)

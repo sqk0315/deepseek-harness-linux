@@ -6,7 +6,9 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import type { AppAdapter } from 'electron-updater/out/AppAdapter.js'
+import { AppImageUpdater, DebUpdater } from 'electron-updater'
 import {
   LINUX_INSTALL_DIRECTORY,
   assertControlFields,
@@ -22,6 +24,7 @@ import {
   renderDebInstallation,
   renderDesktopEntry,
   renderMaintenanceScript,
+  renderPackageType,
   targetsOtherLibc,
 } from '../scripts/package-linux-deb.ts'
 import { LINUX_RELEASES_URL, resolveLinuxUpdateFeedUrl } from '../scripts/linux-package-settings.mjs'
@@ -79,6 +82,7 @@ function archiveListing(): string[] {
   return [
     line('-rwxr-xr-x', 'opt/deepseek-harness/deepseek-harness'),
     line('-rwsr-xr-x', 'opt/deepseek-harness/chrome-sandbox'),
+    line('-rw-r--r--', 'opt/deepseek-harness/resources/package-type'),
     line('-rw-r--r--', 'opt/deepseek-harness/resources/app-update.yml'),
     line('-rw-r--r--', 'opt/deepseek-harness/resources/deb-installation.json'),
     'lrwxrwxrwx root/root         0 1970-01-01 00:00 ./usr/bin/deepseek-harness -> /opt/deepseek-harness/deepseek-harness',
@@ -174,6 +178,7 @@ describe('Ubuntu package files', () => {
     expect(metadata.name).toBe('@deepseek-ai/dsh-desktop')
     expect(entry).toContain('StartupWMClass=deepseek-harness\n')
     expect(renderAppUpdateYaml('https://example.com/feeds/')).toBe('provider: generic\nurl: https://example.com/feeds/\n')
+    expect(renderPackageType()).toBe('deb\n')
   })
 
   it('writes a control file whose fields Debian tools accept', () => {
@@ -227,8 +232,8 @@ describe('Ubuntu package files', () => {
       .toThrow('1000/1000')
   })
 
-  it('rejects an archive without the update feed or the installation marker that the update hand-off reads', () => {
-    for (const entry of ['app-update.yml', 'deb-installation.json']) {
+  it('rejects an archive without the package identity, update feed, or installation marker that the update hand-off reads', () => {
+    for (const entry of ['package-type', 'app-update.yml', 'deb-installation.json']) {
       expect(() => { assertLinuxPackageEntries(archiveListing().filter(line => !line.includes(entry))) }, entry).toThrow(entry)
     }
   })
@@ -239,6 +244,25 @@ describe('Ubuntu package files', () => {
     expect(() => { assertControlFields(fields.replace('0.3.0~rc.2', '0.3.0-rc.2'), '0.3.0~rc.2') }).toThrow('Version')
     expect(() => { assertMaintenanceScripts('     486 bytes,    10 lines      control\n') }).toThrow('postinst')
     expect(() => { assertMaintenanceScripts('     234 bytes,     8 lines      postinst             #!/bin/sh\n') }).toThrow('postinst')
+  })
+})
+
+describe('Updater selection', () => {
+  /** What electron-updater asks its host for: a packaged installation that no AppImage environment identifies. */
+  const installation = { isPackaged: true, version: '0.3.0-rc.2', whenReady: async () => {} } as unknown as AppAdapter
+
+  it('keeps checking for updates where the AppImage updater refuses', async () => {
+    const image = process.env.APPIMAGE
+    delete process.env.APPIMAGE
+    onTestFinished(() => { if (image !== undefined) process.env.APPIMAGE = image })
+    const appImage = new AppImageUpdater(undefined, installation)
+    appImage.logger = null
+    // An installation without the package identity reports this null as a failed check; no request is ever made.
+    expect(await appImage.checkForUpdates()).toBeNull()
+    const result = { isUpdateAvailable: false }
+    const deb = new DebUpdater(undefined, installation)
+    vi.spyOn(deb as unknown as { doCheckForUpdates(): Promise<unknown> }, 'doCheckForUpdates').mockResolvedValue(result)
+    expect(await deb.checkForUpdates()).toBe(result)
   })
 })
 
@@ -282,6 +306,8 @@ describe.skipIf(!dpkg)('Ubuntu package build', () => {
       .toBe(renderAppUpdateYaml(resolveLinuxUpdateFeedUrl({}, { unsigned: true })))
     // The marker tells the application that a package manager owns the installation and where the newer package is published.
     expect(member('fsys', 'opt/deepseek-harness/resources/deb-installation.json')).toBe(renderDebInstallation(LINUX_RELEASES_URL))
+    // electron-updater trims the identity and matches `deb`, which selects its updater for packaged Debian installations.
+    expect(member('fsys', 'opt/deepseek-harness/resources/package-type')).toBe(renderPackageType())
     expect(member('fsys', 'usr/share/doc/deepseek-harness/copyright')).toContain('License: MIT')
     expect(member('ctrl', 'postinst')).toBe(renderMaintenanceScript())
     const control = execFileSync('tar', ['-tvf', '-'], { input: archive('ctrl'), encoding: 'utf8' })
