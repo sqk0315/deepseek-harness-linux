@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LINUX_MAINTAINER_ENV, debianPackageVersion, linuxPackageFilename, resolveLinuxPackageMaintainer } from '../scripts/linux-package-settings.mjs'
+import { LINUX_MAINTAINER_ENV, LINUX_UPDATE_FEED_ENV, debianPackageVersion, linuxFeedVersion, linuxPackageFilename, resolveLinuxPackageMaintainer, resolveLinuxUpdateFeedUrl } from '../scripts/linux-package-settings.mjs'
 
 describe('Ubuntu package settings', () => {
   it('names a local package after the local build and accepts a named maintainer', () => {
@@ -37,5 +37,32 @@ describe('Ubuntu package settings', () => {
   it('names the archive beside the other artifacts of the build', () => {
     expect(linuxPackageFilename('0.3.0-rc.2', '-unsigned')).toBe('deepseek-harness-0.3.0-rc.2-linux-x86_64-unsigned.deb')
     expect(linuxPackageFilename('0.3.0', '')).toBe('deepseek-harness-0.3.0-linux-x86_64.deb')
+  })
+
+  it('defaults the update feed of a local package to this repository and keeps one trailing slash', () => {
+    expect(resolveLinuxUpdateFeedUrl({}, { unsigned: true }))
+      .toBe('https://raw.githubusercontent.com/sqk0315/deepseek-harness-linux/linux/update-feed/')
+    expect(resolveLinuxUpdateFeedUrl({ [LINUX_UPDATE_FEED_ENV]: ' https://example.com/feeds ' }, { unsigned: true }))
+      .toBe('https://example.com/feeds/')
+    expect(resolveLinuxUpdateFeedUrl({ [LINUX_UPDATE_FEED_ENV]: 'https://example.com/feeds/' }))
+      .toBe('https://example.com/feeds/')
+  })
+
+  it('requires an official package to name its update feed and rejects a feed that is not a plain https URL', () => {
+    for (const value of [undefined, '', '   ']) {
+      expect(() => { resolveLinuxUpdateFeedUrl({ [LINUX_UPDATE_FEED_ENV]: value }) }).toThrow(LINUX_UPDATE_FEED_ENV)
+    }
+    // electron-updater copies the query of the base onto every channel file request.
+    for (const value of ['http://example.com/feeds', 'not a url', 'https://example.com/feeds?channel=stable', 'https://example.com/feeds#stable']) {
+      expect(() => { resolveLinuxUpdateFeedUrl({ [LINUX_UPDATE_FEED_ENV]: value }, { unsigned: true }) }).toThrow(LINUX_UPDATE_FEED_ENV)
+    }
+  })
+
+  it('reads the build version back out of the Debian version the feed must publish', () => {
+    expect(linuxFeedVersion('0.3.0~rc.4.20261219.63387')).toBe('0.3.0-rc.4.20261219.63387')
+    expect(linuxFeedVersion('0.3.0')).toBe('0.3.0')
+    // The build metadata that Debian admits, as in debianPackageVersion, survives the way back.
+    expect(linuxFeedVersion('0.3.0~rc.4+build.7')).toBe('0.3.0-rc.4+build.7')
+    expect(() => { linuxFeedVersion('1:0.3.0') }).toThrow('Desktop build version')
   })
 })

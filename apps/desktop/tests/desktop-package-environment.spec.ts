@@ -61,7 +61,30 @@ describe('Desktop local packaging configuration', () => {
     })
   })
 
-  it('requires the Ubuntu package maintainer of an official package before preparation', () => {
+  it('takes the Ubuntu package update feed from the Linux configuration, never from the ambient shell, and keeps it for a local package', async () => {
+    await withDirectory(async (directory) => {
+      const name = 'DSH_DESKTOP_LINUX_UPDATE_FEED_URL'
+      const parent = { [name]: 'https://ambient.example.com/feed/' }
+      const file = join(directory, '.env.linux')
+      await writeFile(file, `${name}=https://release.example.com/feed/\n`)
+      expect(loadDesktopPackageEnvironment('linux', parent, directory)[name]).toBe('https://release.example.com/feed/')
+      await writeFile(file, '')
+      expect(loadDesktopPackageEnvironment('linux', parent, directory)).not.toHaveProperty(name)
+      expect(localUnsignedPackageEnvironment(parent)[name]).toBe('https://ambient.example.com/feed/')
+      await mkdir(join(directory, 'presets'))
+      const selection = { DSH_PACKAGING_PRESET: 'test', DSH_PACKAGING_CONFIG_DIR: directory }
+      const preset = join(directory, 'presets', 'test.env')
+      await writeFile(preset, `DSH_DESKTOP_APP_ID=${RELEASE.DSH_DESKTOP_APP_ID}\nDSH_DESKTOP_AUTO_UPDATE_ENV=test\n${name}=https://release.example.com/feed/\n`)
+      expect(loadDesktopPackageEnvironment('linux', { ...parent, ...selection }, directory)[name]).toBe('https://release.example.com/feed/')
+      await writeFile(preset, `DSH_DESKTOP_APP_ID=${RELEASE.DSH_DESKTOP_APP_ID}\nDSH_DESKTOP_AUTO_UPDATE_ENV=test\n`)
+      // A configuration that names no feed inherits none from the shell that runs the build.
+      expect(loadDesktopPackageEnvironment('linux', { ...parent, ...selection }, directory)).not.toHaveProperty(name)
+      await writeFile(join(directory, '.env.windows'), '')
+      expect(loadDesktopPackageEnvironment('win32', parent, directory)).not.toHaveProperty(name)
+    })
+  })
+
+  it('requires the Ubuntu package maintainer and the update feed of an official package before preparation', () => {
     const LINUX = { platform: 'linux', arch: 'x64' } as const
     const official = { ...RELEASE, DSH_DESKTOP_AUTO_UPDATE_ENV: 'test' }
     expect(() => { validateDesktopPackageEnvironment(official, LINUX, { deb: true }) }).toThrow('DSH_DESKTOP_LINUX_MAINTAINER')
@@ -69,6 +92,10 @@ describe('Desktop local packaging configuration', () => {
       .toThrow('"Name <email>"')
     expect(() => {
       validateDesktopPackageEnvironment({ ...official, DSH_DESKTOP_LINUX_MAINTAINER: 'Release Team <release@example.com>' }, LINUX, { deb: true })
+    }).toThrow('DSH_DESKTOP_LINUX_UPDATE_FEED_URL')
+    expect(() => {
+      validateDesktopPackageEnvironment({ ...official, DSH_DESKTOP_LINUX_MAINTAINER: 'Release Team <release@example.com>',
+        DSH_DESKTOP_LINUX_UPDATE_FEED_URL: 'https://feeds.example.com/dsh/deb/' }, LINUX, { deb: true })
     }).not.toThrow()
     expect(() => { validateDesktopPackageEnvironment(official, LINUX) }).not.toThrow()
     const local = localUnsignedPackageEnvironment({})

@@ -10,6 +10,7 @@ import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { adoptMovedAppImage, installLinuxAppImageEntry } from './linux-appimage-entry.ts'
+import { debReleasePageUrl, readDebInstallation } from './linux-deb-update.ts'
 import { fileURLToPath } from 'node:url'
 import {
   app,
@@ -847,9 +848,18 @@ async function main(): Promise<void> {
 
   const updateSchedule = new DesktopUpdateSchedule(updates, resolveDesktopUpdateScheduleConfig(process.env))
 
+  /** The Ubuntu package of this installation, which no in-place update replaces; undefined for every other installation. */
+  const debInstallation = app.isPackaged ? readDebInstallation(process.resourcesPath) : undefined
+
   const downloadUpdate = async (version: string, revision = updates.revision): Promise<DesktopUpdateState> => {
     void track('desktop_upgrade_click', {})
     updateJournal?.action('download-requested')
+    if (debInstallation !== undefined) {
+      // The package manager owns this installation: the release of the version the feed announced carries the newer
+      // package, and the application offers no in-app download that it could not install in place.
+      await shell.openExternal(debReleasePageUrl(debInstallation, updates.state.version))
+      return updates.state
+    }
     const state = await updates.download(version, revision)
     if (state.phase !== 'ready' || quitting) return state
     // Only a completed user-driven download opens this prompt; cancelling installation does not reopen it.
@@ -1189,10 +1199,12 @@ async function main(): Promise<void> {
         }
         if (state.phase !== 'available' && !(state.phase === 'error' && state.failedOperation === 'download')) return
         if (manual) {
+          // The Ubuntu package hands the update to its release page, so its dialog promises no download.
+          const packaged = debInstallation !== undefined
           const result = await ordinaryMessageBox({ title: locale.messages.updateCheckTitle,
             message: formatDesktopMessage(locale.messages.updateAvailable, { version: state.version ?? '' }),
-            detail: locale.messages.updateDetail,
-            buttons: [locale.messages.updateDownload], cancelId: 1 })
+            detail: packaged ? locale.messages.updatePackageDetail : locale.messages.updateDetail,
+            buttons: [packaged ? locale.messages.updatePackageOpen : locale.messages.updateDownload], cancelId: 1 })
           if (result.response !== 0) return
         }
         if (!isMandatory() && state.version !== undefined) {

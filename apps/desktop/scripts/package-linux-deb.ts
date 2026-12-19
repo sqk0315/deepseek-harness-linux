@@ -7,9 +7,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { parseArgs } from 'node:util'
 import { promisify } from 'node:util'
 import sharp from 'sharp'
+import { DEB_INSTALLATION_FILE } from '../src/linux-deb-update.ts'
 import { desktopArtifactOutput, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths, unpackedDesktopPaths } from './desktop-build-paths.mjs'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
-import { debianPackageVersion, linuxPackageFilename, resolveLinuxPackageMaintainer } from './linux-package-settings.mjs'
+import { debianPackageVersion, LINUX_RELEASES_URL, linuxPackageFilename, resolveLinuxPackageMaintainer, resolveLinuxUpdateFeedUrl } from './linux-package-settings.mjs'
 import { packagingStep } from './packaging-step.mjs'
 
 const execute = promisify(execFile)
@@ -387,7 +388,7 @@ export function assertControlFields(fields: string, version: string): void {
 }
 
 /**
- * Check an archive listing for the entries the desktop depends on and for the update feed that cannot serve it.
+ * Check an archive listing for the entries the desktop depends on.
  * @param contents - Lines of `dpkg-deb --contents`.
  */
 export function assertLinuxPackageEntries(contents: readonly string[]): void {
@@ -403,9 +404,6 @@ export function assertLinuxPackageEntries(contents: readonly string[]): void {
     }
   }
   const payload = `opt/${LINUX_PACKAGE_NAME}`
-  if (entries.has(`${payload}/resources/app-update.yml`)) {
-    throw new Error('desktop package: the archive carries the AppImage update feed, which cannot update this installation')
-  }
   require(`${payload}/${LINUX_PACKAGE_NAME}`, '-rwxr-xr-x')
   // The setuid bit reaches the installed file with the archive, so the helper needs no script to enable it.
   require(`${payload}/${SANDBOX_HELPER}`, '-rwsr-xr-x')
@@ -413,6 +411,9 @@ export function assertLinuxPackageEntries(contents: readonly string[]): void {
   require(`usr/bin/${LINUX_PACKAGE_NAME} -> ${LINUX_INSTALL_DIRECTORY}/${LINUX_PACKAGE_NAME}`, 'lrwxrwxrwx')
   require(`usr/share/applications/${LINUX_PACKAGE_NAME}.desktop`, '-rw-r--r--')
   require(`${DOCUMENTATION}/copyright`, '-rw-r--r--')
+  // The update hand-off reads both: the feed enables the check, and the marker names the installation a package manager owns.
+  require(`${payload}/resources/app-update.yml`, '-rw-r--r--')
+  require(`${payload}/resources/${DEB_INSTALLATION_FILE}`, '-rw-r--r--')
   for (const size of ICON_SIZES) require(`usr/share/icons/hicolor/${size}x${size}/apps/${LINUX_PACKAGE_NAME}.png`, '-rw-r--r--')
 }
 
@@ -499,12 +500,33 @@ function assertContainedLinks(tree: readonly StagedEntry[], stage: string, appli
 }
 
 /**
+ * electron-updater feed configuration the installed package consults: a generic provider whose base
+ * URL the updater appends `<channel>-linux.yml` to.
+ * @param feedUrl - Feed base URL ending in one slash.
+ * @returns Contents of the packaged `app-update.yml`.
+ */
+export function renderAppUpdateYaml(feedUrl: string): string {
+  return ['provider: generic', `url: ${feedUrl}`, ''].join('\n')
+}
+
+/**
+ * Installation marker the application reads at runtime: it tells the update hand-off that a package manager owns
+ * this installation and names the releases that offer the newer package.
+ * @param releasesUrl - Release page of this repository.
+ * @returns Contents of the packaged `deb-installation.json`.
+ */
+export function renderDebInstallation(releasesUrl: string): string {
+  return `${JSON.stringify({ releasesUrl })}\n`
+}
+
+/**
  * Add the files that integrate the application into the desktop: a command link, the application menu entry, icons,
- * license documents, and the maintainer scripts.
+ * license documents, the update feed, the installation marker, and the maintainer scripts.
  * @param stage - Staging root that becomes the root directory of the package.
  * @param homepage - Project home page that the copyright file names as its source.
+ * @param feedUrl - Base URL of the update feed the package carries.
  */
-async function writeDesktopIntegration(stage: string, homepage: string): Promise<void> {
+async function writeDesktopIntegration(stage: string, homepage: string, feedUrl: string): Promise<void> {
   const write = async (path: string, content: string, mode = 0o644): Promise<void> => {
     await mkdir(dirname(path), { recursive: true })
     await writeFile(path, content, { mode })
@@ -512,6 +534,8 @@ async function writeDesktopIntegration(stage: string, homepage: string): Promise
   await mkdir(join(stage, 'usr', 'bin'), { recursive: true })
   await symlink(`${LINUX_INSTALL_DIRECTORY}/${LINUX_PACKAGE_NAME}`, join(stage, 'usr', 'bin', LINUX_PACKAGE_NAME))
   await write(join(stage, 'usr', 'share', 'applications', `${LINUX_PACKAGE_NAME}.desktop`), renderDesktopEntry())
+  await write(join(stage, 'opt', LINUX_PACKAGE_NAME, 'resources', 'app-update.yml'), renderAppUpdateYaml(feedUrl))
+  await write(join(stage, 'opt', LINUX_PACKAGE_NAME, 'resources', DEB_INSTALLATION_FILE), renderDebInstallation(LINUX_RELEASES_URL))
   for (const size of ICON_SIZES) {
     const icon = join(stage, 'usr', 'share', 'icons', 'hicolor', `${size}x${size}`, 'apps', `${LINUX_PACKAGE_NAME}.png`)
     await mkdir(dirname(icon), { recursive: true })
@@ -529,16 +553,17 @@ async function writeDesktopIntegration(stage: string, homepage: string): Promise
  * @param stage - Staging root that becomes the root directory of the package.
  * @param application - Unpacked application directory.
  * @param homepage - Project home page for the copyright file.
+ * @param feedUrl - Base URL of the update feed the package carries.
  * @returns Bytes of the regular files the package installs.
  */
-async function stagePackage(stage: string, application: string, homepage: string): Promise<number> {
+async function stagePackage(stage: string, application: string, homepage: string, feedUrl: string): Promise<number> {
   await assertPackageableTree(application)
   const payload = join(stage, 'opt', LINUX_PACKAGE_NAME)
   await cp(application, payload, { recursive: true, verbatimSymlinks: true })
-  // electron-updater replaces an AppImage on Linux and nothing else. A package manager owns this installation, so
-  // the application starts without the feed and offers no update that it could not install.
+  // electron-updater replaces an AppImage in place and nothing else. A package manager owns this installation,
+  // so the packaged feed carries only the metadata that directs the user to the next package.
   await rm(join(payload, 'resources', 'app-update.yml'), { force: true })
-  await writeDesktopIntegration(stage, homepage)
+  await writeDesktopIntegration(stage, homepage, feedUrl)
   const tree = await collectTree(stage)
   await normalizeModes(tree, join(payload, SANDBOX_HELPER))
   assertContainedLinks(tree, stage, application)
@@ -647,6 +672,7 @@ export async function packageLinuxDeb(request: LinuxDebRequest): Promise<string>
   const { dependencies, ...identity } = await packagingStep(journal, 'linux:deb:dependencies', async () => ({
     version: debianPackageVersion(request.version),
     maintainer: resolveLinuxPackageMaintainer(environment, { unsigned: request.suffix === '-unsigned' }),
+    feedUrl: resolveLinuxUpdateFeedUrl(environment, { unsigned: request.suffix === '-unsigned' }),
     homepage: PROJECT_HOMEPAGE,
     dependencies: linuxPackageDependencies(await linuxSystemLibraries(application)),
   }))
@@ -661,7 +687,7 @@ export async function packageLinuxDeb(request: LinuxDebRequest): Promise<string>
   process.once('SIGINT', interrupted)
   process.once('SIGTERM', interrupted)
   try {
-    const installedBytes = await packagingStep(journal, 'linux:deb:stage', () => stagePackage(stage, application, identity.homepage))
+    const installedBytes = await packagingStep(journal, 'linux:deb:stage', () => stagePackage(stage, application, identity.homepage, identity.feedUrl))
     await mkdir(join(stage, 'DEBIAN'), { recursive: true })
     await writeFile(join(stage, 'DEBIAN', 'control'), renderControlFile({ ...identity, ...dependencies, installedBytes }))
     await packagingStep(journal, 'linux:deb:build',

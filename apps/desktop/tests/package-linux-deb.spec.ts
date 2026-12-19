@@ -16,12 +16,15 @@ import {
   linuxSystemLibraries,
   packageLinuxDeb,
   readElfLibraries,
+  renderAppUpdateYaml,
   renderControlFile,
   renderCopyright,
+  renderDebInstallation,
   renderDesktopEntry,
   renderMaintenanceScript,
   targetsOtherLibc,
 } from '../scripts/package-linux-deb.ts'
+import { LINUX_RELEASES_URL, resolveLinuxUpdateFeedUrl } from '../scripts/linux-package-settings.mjs'
 
 const dpkg = process.platform === 'linux' && spawnSync('dpkg-deb', ['--version']).status === 0
 const ICON_SIZES = [16, 32, 48, 64, 128, 256, 512] as const
@@ -76,6 +79,8 @@ function archiveListing(): string[] {
   return [
     line('-rwxr-xr-x', 'opt/deepseek-harness/deepseek-harness'),
     line('-rwsr-xr-x', 'opt/deepseek-harness/chrome-sandbox'),
+    line('-rw-r--r--', 'opt/deepseek-harness/resources/app-update.yml'),
+    line('-rw-r--r--', 'opt/deepseek-harness/resources/deb-installation.json'),
     'lrwxrwxrwx root/root         0 1970-01-01 00:00 ./usr/bin/deepseek-harness -> /opt/deepseek-harness/deepseek-harness',
     line('-rw-r--r--', 'usr/share/applications/deepseek-harness.desktop'),
     line('-rw-r--r--', 'usr/share/doc/deepseek-harness/copyright'),
@@ -168,6 +173,7 @@ describe('Ubuntu package files', () => {
     expect(metadata.desktopName).toBe('deepseek-harness.desktop')
     expect(metadata.name).toBe('@deepseek-ai/dsh-desktop')
     expect(entry).toContain('StartupWMClass=deepseek-harness\n')
+    expect(renderAppUpdateYaml('https://example.com/feeds/')).toBe('provider: generic\nurl: https://example.com/feeds/\n')
   })
 
   it('writes a control file whose fields Debian tools accept', () => {
@@ -212,17 +218,19 @@ describe('Ubuntu package files', () => {
     }).not.toThrow()
   })
 
-  it('rejects a sandbox helper without the setuid bit, a missing icon, a wrong owner, and an update feed', () => {
+  it('rejects a sandbox helper without the setuid bit, a missing icon, and a wrong owner', () => {
     const sandbox = '-rwsr-xr-x root/root       123 1970-01-01 00:00 ./opt/deepseek-harness/chrome-sandbox'
     expect(() => { assertLinuxPackageEntries(archiveListing().map(line => line === sandbox ? line.replace('-rwsr-xr-x', '-rwxr-xr-x') : line)) })
       .toThrow('chrome-sandbox')
     expect(() => { assertLinuxPackageEntries(archiveListing().slice(0, -1)) }).toThrow('512x512/apps/deepseek-harness.png')
     expect(() => { assertLinuxPackageEntries(archiveListing().map(line => line.replace('root/root', '1000/1000'))) })
       .toThrow('1000/1000')
-    // electron-updater can replace only an AppImage, so a feed inside the package would fail every update.
-    expect(() => {
-      assertLinuxPackageEntries([...archiveListing(), '-rw-r--r-- root/root       123 1970-01-01 00:00 ./opt/deepseek-harness/resources/app-update.yml'])
-    }).toThrow('AppImage update feed')
+  })
+
+  it('rejects an archive without the update feed or the installation marker that the update hand-off reads', () => {
+    for (const entry of ['app-update.yml', 'deb-installation.json']) {
+      expect(() => { assertLinuxPackageEntries(archiveListing().filter(line => !line.includes(entry))) }, entry).toThrow(entry)
+    }
   })
 
   it('rejects a wrong control field and an archive without executable maintainer scripts', () => {
@@ -264,10 +272,16 @@ describe.skipIf(!dpkg)('Ubuntu package build', () => {
     expect(contents).toContain('-rwsr-xr-x root/root')
     expect(contents).toContain('./usr/bin/deepseek-harness -> /opt/deepseek-harness/deepseek-harness')
     expect(contents).toContain('./opt/deepseek-harness/resources/python -> python3.12')
-    expect(contents).not.toContain('app-update.yml')
+    // Staging replaces the AppImage feed of the unpacked tree with the package's own feed.
+    expect(contents).toContain('./opt/deepseek-harness/resources/app-update.yml')
     const archive = (area: 'ctrl' | 'fsys'): Buffer => execFileSync('dpkg-deb', [`--${area}-tarfile`, file], { maxBuffer: 64 * 1024 * 1024 })
     const member = (area: 'ctrl' | 'fsys', path: string): string => execFileSync('tar', ['-xOf', '-', `./${path}`], { input: archive(area), encoding: 'utf8' })
     expect(member('fsys', 'usr/share/applications/deepseek-harness.desktop')).toBe(renderDesktopEntry())
+    // The packaged feed names this repository's releases, which a local build checks for newer packages.
+    expect(member('fsys', 'opt/deepseek-harness/resources/app-update.yml'))
+      .toBe(renderAppUpdateYaml(resolveLinuxUpdateFeedUrl({}, { unsigned: true })))
+    // The marker tells the application that a package manager owns the installation and where the newer package is published.
+    expect(member('fsys', 'opt/deepseek-harness/resources/deb-installation.json')).toBe(renderDebInstallation(LINUX_RELEASES_URL))
     expect(member('fsys', 'usr/share/doc/deepseek-harness/copyright')).toContain('License: MIT')
     expect(member('ctrl', 'postinst')).toBe(renderMaintenanceScript())
     const control = execFileSync('tar', ['-tvf', '-'], { input: archive('ctrl'), encoding: 'utf8' })
