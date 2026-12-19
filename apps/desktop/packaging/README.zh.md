@@ -233,6 +233,8 @@ pnpm run package:desktop:linux:x64:deb:local
 
 使用 `sudo apt install ./deepseek-harness-<version>-linux-x86_64-unsigned.deb` 安装。每次本地构建都带有自己的版本号，例如 `0.3.0-rc.2.20261215.36930`，因此该命令会原地升级已安装的较旧构建；`sudo dpkg -i` 同样接受这个文件。安装包位于只有所有者可进入的家目录（Ubuntu 的默认设置）时，apt 会提示它以 root 而不是 `_apt` 用户读取该文件；这条提示无害，先把文件复制到 `/var/tmp`，或加上 `-o APT::Sandbox::User=root`，即可避免。重新启动应用前先完全退出正在运行的实例，它仍持有上一次安装的文件。安装包将应用安装到 `/opt/deepseek-harness/`，将命令链接到 `/usr/bin/deepseek-harness`，并注册应用菜单项、`dsh://` scheme 的处理器和 hicolor 主题的图标；许可证与第三方声明安装到 `/usr/share/doc/deepseek-harness`。`Depends` 列出应用从系统链接的每个共享库在 Ubuntu 22.04 中所属的包，读取自打包目录树的 ELF 头；目录树链接了没有对应记录的库时，打包停止。`Recommends` 列出可选功能所需的包，例如硬件加速渲染、桌面通知和钥匙串。Chromium 沙箱 helper 保留 setuid 位，供 Chromium 在不允许非特权用户命名空间的桌面上使用。
 
+用户无需自行构建安装包：[本仓库的发布页](https://github.com/sqk0315/deepseek-harness-linux/releases)发布每个版本；在 GitHub 不易访问时，各版本安装包收录在[百度网盘](https://pan.baidu.com/s/1J7_Bzm4Jo3Uq9phZ7-RDpQ?pwd=u81r)分享的 `Linux64-deb` 文件夹中，提取码 `u81r`。
+
 安装包携带本仓库的更新源和一个安装标记：electron-updater 在 Linux 上只能原地替换 AppImage，因此已安装的包会检查更新源发现更新的安装包，并打开该版本对应的发布页而不是下载任何内容；由包管理器安装该发布页提供的安装包。更新源基址来自 `DSH_DESKTOP_LINUX_UPDATE_FEED_URL`，本地包默认指向本仓库的 `update-feed/` 目录。发布一个构建的方法是：在本仓库的发布页创建标签为 `v<版本>` 的发布并上传 `.deb` 资产，然后在 `apps/desktop` 下为 `stable`、`develop`、`nightly` 三个渠道分别运行 `pnpm run feed:linux:x64:deb <package.deb> --out ../../update-feed/<channel>-linux.yml` 渲染更新源，并在任何人安装携带该更新源的包之前把这三个文件提交到 `update-feed/`，因为检查时找不到更新源文件会报错。形如 `0.3.0-rc.2.20261215.36930` 的构建版本转换为 Debian 版本 `0.3.0~rc.2.20261215.36930`：它高于产品版本 `0.3.0~rc.2`，低于下一个预发布版本和正式版本 `0.3.0`，因此之后的官方包可以升级它。在带编号的本地构建之上安装不带后缀的产品版本属于降级，`apt` 会拒绝；仅这种情况请使用 `sudo dpkg -i`。编号取决于构建主机的时钟，时钟回拨到已安装构建之前时，得到的版本不会被 `apt` 视为升级。构建主机需要 1.19 或更高版本的 `dpkg-deb`，压缩应用目录树需要数分钟。
 
 <a id="macos-release-signing"></a>
