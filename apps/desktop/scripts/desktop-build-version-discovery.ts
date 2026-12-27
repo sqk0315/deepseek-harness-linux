@@ -43,7 +43,9 @@ const ARTIFACT = new RegExp(
   + '-(?:arm64|x64|x86_64)(?:-unsigned|-unnotarized)?\.(?:exe|dmg|zip|deb|AppImage)$', 'u')
 
 /** Platform token of the artifacts a target writes. */
-const ARTIFACT_PLATFORM = { 'win-x64': 'win', 'mac-arm64': 'mac', 'mac-x64': 'mac', 'linux-x64': 'linux' } as const
+const ARTIFACT_PLATFORM = {
+  'win-x64': 'win', 'win-arm64': 'win', 'mac-arm64': 'mac', 'mac-x64': 'mac', 'linux-x64': 'linux',
+} as const
 
 /** Inputs that decide which versions are already taken. */
 export interface DesktopBuildVersionSuggestionOptions {
@@ -151,7 +153,7 @@ async function remoteVersions(options: DesktopBuildVersionSuggestionOptions): Pr
       ])
       for (const key of page.keys) {
         const groups = ARTIFACT.exec(key)?.groups
-        const version = groups?.platform === ARTIFACT_PLATFORM[options.target] ? groups.version : undefined
+        const version = groups !== undefined && groups.platform === ARTIFACT_PLATFORM[options.target] ? groups.version : undefined
         if (version !== undefined && parse(version) !== null) versions.push(version)
       }
       marker = page.next
