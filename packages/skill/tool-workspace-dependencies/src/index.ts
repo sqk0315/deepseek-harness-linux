@@ -99,7 +99,7 @@ export function parsePrimaryRuntime(value: unknown): PrimaryRuntimeManifest {
   const pythonPackages = value.pythonPackages === undefined && legacy ? {} : value.pythonPackages
   if (typeof desktopVersion !== 'string' || desktopVersion.length === 0
     || typeof platform !== 'string' || !PLATFORMS.includes(platform)
-    || typeof arch !== 'string' || !['x64', 'arm64'].includes(arch)
+    || typeof arch !== 'string' || !['x64', 'arm64', 'riscv64'].includes(arch)
     || !isVersion(python)
     || (node !== undefined && !isVersion(node))
     || (pnpm !== undefined && (!isVersion(pnpm) || node === undefined))

@@ -66,6 +66,13 @@ it.each(['win32', 'darwin', 'linux'])('returns %s interpreter and package paths'
   expect(paths.pythonPackages).toBe(join('/runtime', 'dependencies', 'python', ...(platform === 'win32' ? ['Lib'] : ['lib', 'python3.12']), 'site-packages'))
 })
 
+it('accepts RISC-V 64 runtime manifests', () => {
+  const manifest: PrimaryRuntimeManifest = {
+    desktopVersion: '1', platform: 'linux', arch: 'riscv64', python: '3.12.14', node: '24.22.3', pnpm: '11.7.0', pythonPackages: {},
+  }
+  expect(parsePrimaryRuntime(manifest)).toEqual(manifest)
+})
+
 it('installs offline, reuses the same release, and leaves environment and user packages unchanged', async () => {
   const { source, root, manifest } = await fixture()
   const environment = { ...process.env }

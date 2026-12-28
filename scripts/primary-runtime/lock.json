@@ -123,6 +123,31 @@
         }
       ]
     },
+    "linux-riscv64": {
+      "nodeArchive": "linux-riscv64.tar.xz",
+      "nodeBaseUrl": "https://unofficial-builds.nodejs.org/download/release",
+      "nodeSha256": "1171bf8e0522e896ddddb7bc5e616eb24a6d81e682a2c7d5dd0d4150f23f34ca",
+      "pythonTarget": "riscv64-unknown-linux-gnu",
+      "pythonSha256": "624b1a5cce7440d159d827eab51fe82415fc7f920a99fc251f6dd39a95b09252",
+      "wheels": [
+        {
+          "url": "https://files.pythonhosted.org/packages/1a/a4/230eb28be5d412152ffc3c679b51fe1aeede5a53f3a8eb6e9748f2f4754f/lxml-6.1.3-cp312-cp312-manylinux_2_38_riscv64.manylinux_2_39_riscv64.whl",
+          "sha256": "21402998e4b78e7cce237d2788841aaa21ac9a4d1574d04dc2d12ee41ae807b5"
+        },
+        {
+          "path": "wheels/numpy-2.3.5-cp312-cp312-linux_riscv64.whl",
+          "sha256": "54db486d22012dad61cdca334c1d98b7610b975bbc45cb17bbb88c355376cff3"
+        },
+        {
+          "path": "wheels/pandas-3.0.1-cp312-cp312-linux_riscv64.whl",
+          "sha256": "db508d4182e594b1e75dba01e3bc7962368b5c5cc883e019b324ea306bef1ddd"
+        },
+        {
+          "path": "wheels/pillow-12.3.0-cp312-cp312-linux_riscv64.whl",
+          "sha256": "253bb901f6e5bf93c6ec3adc2bf5703ad2a0464d587d000301e76da2ae238f36"
+        }
+      ]
+    },
     "win-arm64": {
       "nodeArchive": "win-arm64.zip",
       "nodeSha256": "b3cc74a295b39d4f273271e96f58c06dd2b35757ca12abec64c7d0598b434f14",

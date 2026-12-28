@@ -1,3 +1,9 @@
 #!/bin/sh
 export ELECTRON_RUN_AS_NODE=1
+case "$(uname -m)" in
+  riscv64)
+    # The Linux riscv64 V8 crashes in Sparkplug and Maglev; keep TurboFan and WebAssembly.
+    exec "$DSH_DESKTOP_NODE_EXECUTABLE" --expose-internals --no-sparkplug --no-maglev "$@"
+    ;;
+esac
 exec "$DSH_DESKTOP_NODE_EXECUTABLE" --expose-internals "$@"
