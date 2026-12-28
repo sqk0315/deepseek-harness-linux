@@ -90,6 +90,25 @@ it.each([false, true])('adds the Ubuntu package after the runtime smoke checked 
   expect(writeFileSync).not.toHaveBeenCalled()
 })
 
+it('packs the local RISC-V system package and configures electron-builder for a directory build', async () => {
+  const { run, stages } = supervisor()
+  const environment = { DSH_DESKTOP_ELECTRON_DIST: '/tmp/electron-riscv' }
+  await packageTarget(parseDesktopPackageInvocation(['linux-riscv64', '--unsigned', '--deb'], 'linux', 'x64'), environment, run)
+  const riscvPack = stages.findIndex(stage => stage.startsWith('--dir native/system/packages/linux-riscv64 pack '))
+  expect(riscvPack).toBeGreaterThan(-1)
+  expect(riscvPack).toBeLessThan(stages.findIndex(stage => stage.startsWith('run prepare:runtime')))
+  expect(stages.slice(-3)).toEqual([
+    'exec electron-builder --config electron-builder.config.mjs --linux --x64 --publish never --dir',
+    'exec tsx scripts/smoke-packaged-runtime.ts --unsigned',
+    `${linuxDeb} --unsigned`,
+  ])
+  for (const prefix of ['run prepare:runtime', 'exec electron-builder']) {
+    const call = run.run.mock.calls.find(([stage]) => stage.startsWith(prefix))!
+    expect(call[3].env).toMatchObject({ DSH_DESKTOP_ELECTRON_DIST: '/tmp/electron-riscv', DSH_DESKTOP_TARGET_ARCH: 'riscv64' })
+  }
+  expect(writeFileSync).not.toHaveBeenCalled()
+})
+
 it('passes the Linux configuration maintainer to the official Ubuntu package stage', async () => {
   const { run, stages } = supervisor()
   await packageTarget(parseDesktopPackageInvocation(['--deb'], 'linux', 'x64'),

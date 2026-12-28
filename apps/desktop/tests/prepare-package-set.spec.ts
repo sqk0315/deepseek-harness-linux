@@ -133,6 +133,33 @@ it.each([
     .some(entry => entry.manifest.name === macProvider)).toBe(included)
 })
 
+it('selects the local RISC-V native system package for linux/riscv64 only', () => {
+  const packages = new Map<string, PackedDesktopPackage>([
+    ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh', {
+      dependencies: { '@deepseek-ai/node-addon-system': '0.1.2' },
+    })],
+    ['@deepseek-ai/dsh-desktop-host', packed('@deepseek-ai/dsh-desktop-host')],
+    ['@deepseek-ai/node-addon-system', packed('@deepseek-ai/node-addon-system', {
+      optionalDependencies: {
+        '@deepseek-ai/node-addon-system-linux-x64': '0.1.2',
+        '@deepseek-ai/node-addon-system-linux-riscv64': '0.1.2',
+      },
+    })],
+    ['@deepseek-ai/node-addon-system-linux-x64', packed('@deepseek-ai/node-addon-system-linux-x64',
+      { os: ['linux'], cpu: ['x64'] })],
+    ['@deepseek-ai/node-addon-system-linux-riscv64', packed('@deepseek-ai/node-addon-system-linux-riscv64',
+      { os: ['linux'], cpu: ['riscv64'] })],
+  ])
+  const riscv = selectDesktopPackageClosure(packages, { platform: 'linux', arch: 'riscv64' })
+    .map(entry => entry.manifest.name)
+  expect(riscv).toContain('@deepseek-ai/node-addon-system-linux-riscv64')
+  expect(riscv).not.toContain('@deepseek-ai/node-addon-system-linux-x64')
+  const x64 = selectDesktopPackageClosure(packages, { platform: 'linux', arch: 'x64' })
+    .map(entry => entry.manifest.name)
+  expect(x64).toContain('@deepseek-ai/node-addon-system-linux-x64')
+  expect(x64).not.toContain('@deepseek-ai/node-addon-system-linux-riscv64')
+})
+
 it.each([{ os: 'darwin' }, { cpu: [42] }])('rejects malformed platform constraints %j', (constraints) => {
   const packages = targetManifests()
   packages.set(macProvider, packed(macProvider, constraints))

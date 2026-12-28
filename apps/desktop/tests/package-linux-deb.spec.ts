@@ -100,6 +100,13 @@ describe('ELF shared-library links', () => {
     })
   })
 
+  it('reads the links of a RISC-V image as well as an x86-64 one', () => {
+    const image = elfImage(['ld-linux-riscv64-lp64d.so.1', 'libc.so.6'], { machine: 243 })
+    expect(readElfLibraries((offset, length) => image.subarray(offset, offset + length))).toEqual({
+      needed: ['ld-linux-riscv64-lp64d.so.1', 'libc.so.6'],
+    })
+  })
+
   it('reads an image without a dynamic section as linking nothing', () => {
     const image = elfImage([], { dynamic: false })
     expect(readElfLibraries((offset, length) => image.subarray(offset, offset + length))).toEqual({ needed: [] })
@@ -147,6 +154,7 @@ describe('Ubuntu package dependencies', () => {
   it('maps sonames to one package each and adds the commands the application runs', () => {
     const { depends, recommends } = linuxPackageDependencies(new Map([
       ['libglib-2.0.so.0', 'a'], ['libgtk-3.so.0', 'a'], ['libgobject-2.0.so.0', 'b'], ['libc.so.6', 'c'], ['libdl.so.2', 'c'],
+      ['ld-linux-riscv64-lp64d.so.1', 'd'],
     ]))
     expect(depends).toEqual(['libc6', 'libglib2.0-0', 'libgtk-3-0', 'xdg-utils'])
     expect(recommends).toContain('libnotify4')
@@ -179,6 +187,9 @@ describe('Ubuntu package files', () => {
     expect(entry).toContain('StartupWMClass=deepseek-harness\n')
     expect(renderAppUpdateYaml('https://example.com/feeds/')).toBe('provider: generic\nurl: https://example.com/feeds/\n')
     expect(renderPackageType()).toBe('deb\n')
+    expect(renderDesktopEntry('riscv64')).toContain(
+      `Exec=${LINUX_INSTALL_DIRECTORY}/${config.linux.executableName} --js-flags="--no-sparkplug --no-maglev" %U\n`,
+    )
   })
 
   it('writes a control file whose fields Debian tools accept', () => {
@@ -190,6 +201,9 @@ describe('Ubuntu package files', () => {
       'Homepage: https://example.com/deepseek-harness', 'License: MIT',
     ]))
     expect(control.endsWith('\n')).toBe(true)
+    expect(renderControlFile({ version: '0.3.0~rc.2', maintainer: 'Release Team <release@example.com>',
+      homepage: 'https://example.com/deepseek-harness', depends: ['libc6', 'xdg-utils'], recommends: ['libnotify4'], installedBytes: 2049,
+      architecture: 'riscv64' })).toContain('Architecture: riscv64\n')
   })
 
   it('formats the license as a DEP-5 copyright file with blank lines marked by a dot', () => {
@@ -218,6 +232,7 @@ describe('Ubuntu package files', () => {
   it('accepts the fields, listing, and information of a complete archive', () => {
     expect(() => { assertLinuxPackageEntries(archiveListing()) }).not.toThrow()
     expect(() => { assertControlFields('Package: deepseek-harness\nVersion: 0.3.0~rc.2\nArchitecture: amd64\n', '0.3.0~rc.2') }).not.toThrow()
+    expect(() => { assertControlFields('Package: deepseek-harness\nVersion: 0.3.0~rc.2\nArchitecture: riscv64\n', '0.3.0~rc.2', 'riscv64') }).not.toThrow()
     expect(() => {
       assertMaintenanceScripts('     486 bytes,    10 lines      control\n     234 bytes,     8 lines   *  postinst             #!/bin/sh\n     120 bytes,     4 lines   *  postrm               #!/bin/sh\n')
     }).not.toThrow()
@@ -230,6 +245,10 @@ describe('Ubuntu package files', () => {
     expect(() => { assertLinuxPackageEntries(archiveListing().slice(0, -1)) }).toThrow('512x512/apps/deepseek-harness.png')
     expect(() => { assertLinuxPackageEntries(archiveListing().map(line => line.replace('root/root', '1000/1000'))) })
       .toThrow('1000/1000')
+  })
+
+  it('rejects an update feed in the local Linux RISC-V package', () => {
+    expect(() => { assertLinuxPackageEntries(archiveListing(), 'riscv64') }).toThrow('must not carry an update feed')
   })
 
   it('rejects an archive without the package identity, update feed, or installation marker that the update hand-off reads', () => {
@@ -325,6 +344,21 @@ describe.skipIf(!dpkg)('Ubuntu package build', () => {
     await expect(packageLinuxDeb({ version: '0.3.0-rc.2', application: unpacked,
       artifactsRoot: join(root, 'artifacts'), suffix: '-unsigned', environment: process.env })).rejects.toThrow('breaks outside the build tree')
     expect((await readdir(join(root, 'artifacts'))).sort()).toEqual(['linux-unpacked'])
+  }, 60_000)
+
+  it.skipIf(!dpkg)('packages a RISC-V application with its own architecture and library mapping', async () => {
+    const root = await fixture()
+    const unpacked = join(root, 'artifacts', 'linux-unpacked')
+    await mkdir(join(unpacked, 'resources'), { recursive: true })
+    await writeFile(join(unpacked, 'deepseek-harness'), elfImage(['ld-linux-riscv64-lp64d.so.1', 'libc.so.6'], { machine: 243 }), { mode: 0o755 })
+    await writeFile(join(unpacked, 'chrome-sandbox'), 'sandbox helper', { mode: 0o644 })
+    await writeFile(join(unpacked, 'resources', 'app.asar'), 'archive')
+    const file = await packageLinuxDeb({ version: '0.3.0-rc.2', application: unpacked, artifactsRoot: join(root, 'artifacts'),
+      suffix: '-unsigned', architecture: 'riscv64', environment: process.env })
+    expect(file).toBe(join(root, 'artifacts', 'deepseek-harness-0.3.0-rc.2-linux-riscv64-unsigned.deb'))
+    expect(execFileSync('dpkg-deb', ['--field', file, 'Architecture'], { encoding: 'utf8' }).trim()).toBe('riscv64')
+    expect(execFileSync('dpkg-deb', ['--field', file, 'Depends'], { encoding: 'utf8' }).trim()).toBe('libc6, xdg-utils')
+    expect(execFileSync('dpkg-deb', ['--contents', file], { encoding: 'utf8' })).not.toContain('app-update.yml')
   }, 60_000)
 
   it('names the maintainer of the environment and refuses a directory without the application executable', async () => {

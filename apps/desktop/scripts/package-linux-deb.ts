@@ -33,8 +33,11 @@ const PRODUCT_NAME = 'DeepSeek Harness'
  */
 const WINDOW_CLASS = (JSON.parse(readFileSync(join(APP_ROOT, 'package.json'), 'utf8')) as { desktopName?: string })
   .desktopName?.replace(/\.desktop$/u, '') ?? 'deepseek-ai-dsh-desktop'
-/** Debian architecture of the linux-x64 target. */
-const ARCHITECTURE = 'amd64'
+/** Debian architecture of each supported Linux target. */
+const DEBIAN_ARCHITECTURE = { x64: 'amd64', riscv64: 'riscv64' } as const
+
+/** CPU architecture of a Linux package target. */
+export type LinuxPackageArchitecture = keyof typeof DEBIAN_ARCHITECTURE
 /** Edge length in pixels of each icon installed into the hicolor icon theme. */
 const ICON_SIZES = [16, 32, 48, 64, 128, 256, 512] as const
 /** Icon the AppImage carries on Linux; every installed size derives from it. */
@@ -95,6 +98,15 @@ const UBUNTU_PACKAGES: Readonly<Record<string, string>> = {
   'libxcb.so.1': 'libxcb1',
   'libxkbcommon.so.0': 'libxkbcommon0',
   'libz.so.1': 'zlib1g',
+  'ld-linux-riscv64-lp64d.so.1': 'libc6',
+  // Linux RISC-V primary-runtime source wheels and Node link these system libraries.
+  'libopenblas.so.0': 'libopenblas0-pthread',
+  'libtiff.so.6': 'libtiff6',
+  'libjpeg.so.8': 'libjpeg-turbo8',
+  'libfreetype.so.6': 'libfreetype6',
+  'libwebp.so.7': 'libwebp7',
+  'libwebpmux.so.3': 'libwebpmux3',
+  'libwebpdemux.so.2': 'libwebpdemux2',
 }
 
 /**
@@ -117,6 +129,7 @@ const RECOMMENDED_PACKAGES: readonly string[] = [
 const ELF_CLASS_64 = 2
 const ELF_LITTLE_ENDIAN = 1
 const X86_64 = 62
+const RISCV64 = 243
 const PROGRAM_HEADER_BYTES = 56
 const LOADABLE_SEGMENT = 1
 const DYNAMIC_SEGMENT = 2
@@ -129,14 +142,14 @@ const STRING_TABLE_BYTES = 10
 /** Returns the bytes of an ELF image at one file offset; a shorter result ends the file. */
 export type ElfReader = (offset: number, length: number) => Uint8Array
 
-/** Direct shared-library links of one x86-64 ELF image. */
+/** Direct shared-library links of one little-endian ELF64 image. */
 export interface ElfLibraries {
   /** Sonames listed in `DT_NEEDED`, in link order. */
   readonly needed: readonly string[]
 }
 
 /**
- * Read the direct shared-library links of a little-endian x86-64 ELF image.
+ * Read the direct shared-library links of a little-endian x86-64 or RISC-V ELF64 image.
  * @param read - Bytes of the image at a file offset.
  * @returns The linked sonames, an empty list for an image without shared-library links, or undefined for any other file.
  */
@@ -151,8 +164,10 @@ export function readElfLibraries(read: ElfReader): ElfLibraries | undefined {
     for (let index = length - 1; index >= 0; index -= 1) value = value * 256 + (bytes[index] ?? 0)
     return value
   }
+  const machine = integer(0x12, 2)
   if (identification[0] !== 0x7f || identification[1] !== 0x45 || identification[2] !== 0x4c || identification[3] !== 0x46
-    || identification[4] !== ELF_CLASS_64 || identification[5] !== ELF_LITTLE_ENDIAN || integer(0x12, 2) !== X86_64) {
+    || identification[4] !== ELF_CLASS_64 || identification[5] !== ELF_LITTLE_ENDIAN
+    || (machine !== X86_64 && machine !== RISCV64)) {
     return undefined
   }
   const table = integer(0x20, 8)
@@ -199,7 +214,7 @@ function readString(table: Uint8Array, offset: number): string {
   return Buffer.from(table.subarray(offset, end < 0 ? table.byteLength : end)).toString('latin1')
 }
 
-/** Read the shared-library links of the x86-64 ELF image at one path, or undefined for any other file. */
+/** Read the shared-library links of the ELF64 image at one path, or undefined for any other file. */
 function elfFileLibraries(path: string): ElfLibraries | undefined {
   const descriptor = openSync(path, 'r')
   try {
@@ -222,7 +237,7 @@ export function targetsOtherLibc(libraries: ElfLibraries): boolean {
 }
 
 /**
- * Collect the shared libraries that the glibc x86-64 ELF images of a directory tree link without the tree carrying
+ * Collect the shared libraries that the glibc ELF images of a directory tree link without the tree carrying
  * them. A soname that the tree holds as a regular file anywhere is bundled, and so is a link the dynamic linker
  * resolves through `$ORIGIN` to a file of the tree; every other one comes from the system.
  * @param root - Directory that becomes the package payload.
@@ -274,14 +289,19 @@ export function linuxPackageDependencies(libraries: ReadonlyMap<string, string>)
   return { depends: [...depends].sort(), recommends: RECOMMENDED_PACKAGES }
 }
 
-/** Application menu entry that also handles `dsh:` links. */
-export function renderDesktopEntry(): string {
+/**
+ * Application menu entry that also handles `dsh:` links.
+ * @param architecture - Target CPU; Linux RISC-V disables the crashing Sparkplug and Maglev JIT tiers for the Electron shell.
+ * @returns Desktop entry text.
+ */
+export function renderDesktopEntry(architecture: LinuxPackageArchitecture = 'x64'): string {
+  const flags = architecture === 'riscv64' ? ' --js-flags="--no-sparkplug --no-maglev"' : ''
   return [
     '[Desktop Entry]',
     'Type=Application',
     `Name=${PRODUCT_NAME}`,
     'Comment=Open-source agent harness developed by DeepSeek AI',
-    `Exec=${LINUX_INSTALL_DIRECTORY}/${LINUX_PACKAGE_NAME} %U`,
+    `Exec=${LINUX_INSTALL_DIRECTORY}/${LINUX_PACKAGE_NAME}${flags} %U`,
     `Icon=${LINUX_PACKAGE_NAME}`,
     'Terminal=false',
     'Categories=Development;',
@@ -305,6 +325,8 @@ export interface LinuxPackageMetadata {
   readonly recommends: readonly string[]
   /** Bytes of the regular files the package installs. */
   readonly installedBytes: number
+  /** Debian architecture of the package; defaults to amd64 for the linux-x64 target. */
+  readonly architecture?: 'amd64' | 'riscv64'
 }
 
 /**
@@ -316,7 +338,7 @@ export function renderControlFile(metadata: LinuxPackageMetadata): string {
   return [
     `Package: ${LINUX_PACKAGE_NAME}`,
     `Version: ${metadata.version}`,
-    `Architecture: ${ARCHITECTURE}`,
+    `Architecture: ${metadata.architecture ?? 'amd64'}`,
     `Maintainer: ${metadata.maintainer}`,
     `Installed-Size: ${Math.ceil(metadata.installedBytes / 1024)}`,
     `Depends: ${metadata.depends.join(', ')}`,
@@ -376,14 +398,15 @@ const PROJECT_HOMEPAGE = 'https://github.com/deepseek-ai/deepseek-harness'
  * Check the control fields of a built archive.
  * @param fields - Output of `dpkg-deb --field`.
  * @param version - Debian version the archive must carry.
+ * @param architecture - Debian architecture the archive must carry; defaults to the linux-x64 architecture.
  */
-export function assertControlFields(fields: string, version: string): void {
+export function assertControlFields(fields: string, version: string, architecture: 'amd64' | 'riscv64' = 'amd64'): void {
   const values = new Map<string, string>()
   for (const line of fields.split('\n')) {
     const colon = line.indexOf(': ')
     if (colon >= 0) values.set(line.slice(0, colon), line.slice(colon + 2))
   }
-  for (const [field, expected] of [['Package', LINUX_PACKAGE_NAME], ['Version', version], ['Architecture', ARCHITECTURE]] as const) {
+  for (const [field, expected] of [['Package', LINUX_PACKAGE_NAME], ['Version', version], ['Architecture', architecture]] as const) {
     const found = values.get(field)
     if (found !== expected) throw new Error(`desktop package: the control field ${field} is ${JSON.stringify(found)} instead of ${expected}`)
   }
@@ -392,8 +415,9 @@ export function assertControlFields(fields: string, version: string): void {
 /**
  * Check an archive listing for the entries the desktop depends on.
  * @param contents - Lines of `dpkg-deb --contents`.
+ * @param architecture - Debian architecture that selects the update hand-off; the RISC-V package carries no update feed.
  */
-export function assertLinuxPackageEntries(contents: readonly string[]): void {
+export function assertLinuxPackageEntries(contents: readonly string[], architecture: 'amd64' | 'riscv64' = 'amd64'): void {
   const entries = new Map<string, string>()
   for (const line of contents) {
     const at = line.indexOf(' ./')
@@ -414,9 +438,15 @@ export function assertLinuxPackageEntries(contents: readonly string[]): void {
   require(`usr/share/applications/${LINUX_PACKAGE_NAME}.desktop`, '-rw-r--r--')
   require(`${DOCUMENTATION}/copyright`, '-rw-r--r--')
   // The package identity selects the updater that checks outside an AppImage, the feed enables the check, and the
-  // marker names the installation a package manager owns.
+  // marker names the installation a package manager owns. Linux RISC-V is delivered locally, so it has no update feed.
   require(`${payload}/resources/${PACKAGE_TYPE_FILE}`, '-rw-r--r--')
-  require(`${payload}/resources/app-update.yml`, '-rw-r--r--')
+  if (architecture === 'riscv64') {
+    if (entries.has(`${payload}/resources/app-update.yml`)) {
+      throw new Error('desktop package: the linux-riscv64 package must not carry an update feed')
+    }
+  } else {
+    require(`${payload}/resources/app-update.yml`, '-rw-r--r--')
+  }
   require(`${payload}/resources/${DEB_INSTALLATION_FILE}`, '-rw-r--r--')
   for (const size of ICON_SIZES) require(`usr/share/icons/hicolor/${size}x${size}/apps/${LINUX_PACKAGE_NAME}.png`, '-rw-r--r--')
 }
@@ -537,17 +567,20 @@ export function renderPackageType(): string {
  * license documents, the update feed, the installation marker, the package identity, and the maintainer scripts.
  * @param stage - Staging root that becomes the root directory of the package.
  * @param homepage - Project home page that the copyright file names as its source.
- * @param feedUrl - Base URL of the update feed the package carries.
+ * @param feedUrl - Base URL of the update feed the package carries; omitted for Linux RISC-V.
+ * @param architecture - Target CPU.
  */
-async function writeDesktopIntegration(stage: string, homepage: string, feedUrl: string): Promise<void> {
+async function writeDesktopIntegration(
+  stage: string, homepage: string, feedUrl: string | undefined, architecture: LinuxPackageArchitecture,
+): Promise<void> {
   const write = async (path: string, content: string, mode = 0o644): Promise<void> => {
     await mkdir(dirname(path), { recursive: true })
     await writeFile(path, content, { mode })
   }
   await mkdir(join(stage, 'usr', 'bin'), { recursive: true })
   await symlink(`${LINUX_INSTALL_DIRECTORY}/${LINUX_PACKAGE_NAME}`, join(stage, 'usr', 'bin', LINUX_PACKAGE_NAME))
-  await write(join(stage, 'usr', 'share', 'applications', `${LINUX_PACKAGE_NAME}.desktop`), renderDesktopEntry())
-  await write(join(stage, 'opt', LINUX_PACKAGE_NAME, 'resources', 'app-update.yml'), renderAppUpdateYaml(feedUrl))
+  await write(join(stage, 'usr', 'share', 'applications', `${LINUX_PACKAGE_NAME}.desktop`), renderDesktopEntry(architecture))
+  if (feedUrl !== undefined) await write(join(stage, 'opt', LINUX_PACKAGE_NAME, 'resources', 'app-update.yml'), renderAppUpdateYaml(feedUrl))
   await write(join(stage, 'opt', LINUX_PACKAGE_NAME, 'resources', DEB_INSTALLATION_FILE), renderDebInstallation(LINUX_RELEASES_URL))
   await write(join(stage, 'opt', LINUX_PACKAGE_NAME, 'resources', PACKAGE_TYPE_FILE), renderPackageType())
   for (const size of ICON_SIZES) {
@@ -567,10 +600,14 @@ async function writeDesktopIntegration(stage: string, homepage: string, feedUrl:
  * @param stage - Staging root that becomes the root directory of the package.
  * @param application - Unpacked application directory.
  * @param homepage - Project home page for the copyright file.
- * @param feedUrl - Base URL of the update feed the package carries.
+ * @param feedUrl - Base URL of the update feed the package carries; omitted for Linux RISC-V.
+ * @param architecture - Target CPU.
  * @returns Bytes of the regular files the package installs.
  */
-async function stagePackage(stage: string, application: string, homepage: string, feedUrl: string): Promise<number> {
+async function stagePackage(
+  stage: string, application: string, homepage: string, feedUrl: string | undefined,
+  architecture: LinuxPackageArchitecture,
+): Promise<number> {
   await assertPackageableTree(application)
   const payload = join(stage, 'opt', LINUX_PACKAGE_NAME)
   await cp(application, payload, { recursive: true, verbatimSymlinks: true })
@@ -578,7 +615,7 @@ async function stagePackage(stage: string, application: string, homepage: string
   // carries its own feed, whose newer package the application offers from its release page, and names itself a Debian
   // package, which selects the updater that checks outside an AppImage.
   await rm(join(payload, 'resources', 'app-update.yml'), { force: true })
-  await writeDesktopIntegration(stage, homepage, feedUrl)
+  await writeDesktopIntegration(stage, homepage, feedUrl, architecture)
   const tree = await collectTree(stage)
   await normalizeModes(tree, join(payload, SANDBOX_HELPER))
   assertContainedLinks(tree, stage, application)
@@ -647,11 +684,12 @@ async function removeInterruptedBuilds(artifactsRoot: string): Promise<void> {
  * Check a built archive before it replaces an earlier package.
  * @param file - Archive that `dpkg-deb` wrote.
  * @param version - Debian version the control file must carry.
+ * @param architecture - Debian architecture the archive must carry.
  * @param signal - Signal that ends an interrupted build; it also terminates the tool.
  */
-async function verifyPackage(file: string, version: string, signal: AbortSignal): Promise<void> {
-  assertControlFields(await run('dpkg-deb', ['--field', file], signal), version)
-  assertLinuxPackageEntries((await run('dpkg-deb', ['--contents', file], signal)).split('\n'))
+async function verifyPackage(file: string, version: string, architecture: 'amd64' | 'riscv64', signal: AbortSignal): Promise<void> {
+  assertControlFields(await run('dpkg-deb', ['--field', file], signal), version, architecture)
+  assertLinuxPackageEntries((await run('dpkg-deb', ['--contents', file], signal)).split('\n'), architecture)
   assertMaintenanceScripts(await run('dpkg-deb', ['--info', file], signal))
 }
 
@@ -667,6 +705,8 @@ export interface LinuxDebRequest {
   readonly suffix: string
   /** Packaging environment, which names the maintainer and may set `SOURCE_DATE_EPOCH`. */
   readonly environment: NodeJS.ProcessEnv
+  /** Target CPU architecture; defaults to the linux-x64 target. */
+  readonly architecture?: LinuxPackageArchitecture
 }
 
 /**
@@ -678,6 +718,7 @@ export interface LinuxDebRequest {
  */
 export async function packageLinuxDeb(request: LinuxDebRequest): Promise<string> {
   const { application, environment } = request
+  const architecture = request.architecture ?? 'x64'
   const journal = process.env.DSH_DESKTOP_PACKAGING_RUN_DIR
   const unpacked = join(application, LINUX_PACKAGE_NAME)
   if (!(await stat(unpacked).then(details => details.isFile(), (error: NodeJS.ErrnoException) => {
@@ -687,13 +728,15 @@ export async function packageLinuxDeb(request: LinuxDebRequest): Promise<string>
   const { dependencies, ...identity } = await packagingStep(journal, 'linux:deb:dependencies', async () => ({
     version: debianPackageVersion(request.version),
     maintainer: resolveLinuxPackageMaintainer(environment, { unsigned: request.suffix === '-unsigned' }),
-    feedUrl: resolveLinuxUpdateFeedUrl(environment, { unsigned: request.suffix === '-unsigned' }),
+    feedUrl: architecture === 'riscv64'
+      ? undefined
+      : resolveLinuxUpdateFeedUrl(environment, { unsigned: request.suffix === '-unsigned' }),
     homepage: PROJECT_HOMEPAGE,
     dependencies: linuxPackageDependencies(await linuxSystemLibraries(application)),
   }))
   await removeInterruptedBuilds(request.artifactsRoot)
   const stage = await mkdtemp(join(dirname(request.artifactsRoot), STAGING_PREFIX))
-  const file = join(request.artifactsRoot, linuxPackageFilename(request.version, request.suffix))
+  const file = join(request.artifactsRoot, linuxPackageFilename(request.version, request.suffix, architecture))
   const pending = `${file}.tmp`
   // An interrupt from the keyboard reaches this process and the tool alike; a supervisor may signal this process
   // alone, so the interrupt also ends the tool and lets the cleanup below run.
@@ -702,12 +745,12 @@ export async function packageLinuxDeb(request: LinuxDebRequest): Promise<string>
   process.once('SIGINT', interrupted)
   process.once('SIGTERM', interrupted)
   try {
-    const installedBytes = await packagingStep(journal, 'linux:deb:stage', () => stagePackage(stage, application, identity.homepage, identity.feedUrl))
+    const installedBytes = await packagingStep(journal, 'linux:deb:stage', () => stagePackage(stage, application, identity.homepage, identity.feedUrl, architecture))
     await mkdir(join(stage, 'DEBIAN'), { recursive: true })
-    await writeFile(join(stage, 'DEBIAN', 'control'), renderControlFile({ ...identity, ...dependencies, installedBytes }))
+    await writeFile(join(stage, 'DEBIAN', 'control'), renderControlFile({ ...identity, ...dependencies, installedBytes, architecture: DEBIAN_ARCHITECTURE[architecture] }))
     await packagingStep(journal, 'linux:deb:build',
       () => run('dpkg-deb', ['--root-owner-group', '--build', stage, pending], controller.signal, environment))
-    await packagingStep(journal, 'linux:deb:verify', () => verifyPackage(pending, identity.version, controller.signal))
+    await packagingStep(journal, 'linux:deb:verify', () => verifyPackage(pending, identity.version, DEBIAN_ARCHITECTURE[architecture], controller.signal))
     await rename(pending, file)
     return file
   } finally {
@@ -722,13 +765,19 @@ export async function packageLinuxDeb(request: LinuxDebRequest): Promise<string>
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { unsigned: { type: 'boolean', default: false } }, allowPositionals: false })
   const target = resolveDesktopBuildTarget()
-  if (target !== 'linux-x64') throw new Error('desktop package: the Ubuntu package requires the linux-x64 target')
+  if (target !== 'linux-x64' && target !== 'linux-riscv64') {
+    throw new Error('desktop package: the Ubuntu package requires a Linux target (linux-x64 or linux-riscv64)')
+  }
+  if (target === 'linux-riscv64' && !values.unsigned) {
+    throw new Error('desktop package: linux-riscv64 supports local unsigned builds only; pass --unsigned')
+  }
   const output = desktopArtifactOutput(resolveDesktopTargetBuildPaths(), { unsigned: values.unsigned, skipNotarization: false })
   const { executable } = unpackedDesktopPaths(output.directory, target)
   const { version } = JSON.parse(await readFile(join(APP_ROOT, 'package.json'), 'utf8')) as { version: string }
   const file = await packageLinuxDeb({
     version: resolveDesktopBuildVersion(process.env, version), application: dirname(executable),
     artifactsRoot: output.directory, suffix: output.suffix, environment: process.env,
+    architecture: target === 'linux-riscv64' ? 'riscv64' : 'x64',
   })
   console.log(`DEB: ${file}`)
 }

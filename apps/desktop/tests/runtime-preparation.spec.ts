@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   root: '',
-  target: 'mac-arm64' as 'mac-arm64' | 'mac-x64' | 'win-x64' | 'win-arm64' | 'linux-x64',
+  target: 'mac-arm64' as 'mac-arm64' | 'mac-x64' | 'win-x64' | 'win-arm64' | 'linux-x64' | 'linux-riscv64',
   pnpm: '11.7.0' as string | undefined,
   failure: undefined as 'electron' | 'primary' | 'cli' | undefined,
   preparePrimary: vi.fn(),
@@ -96,6 +96,26 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64', 'win-arm64', 'linux-x64'] as const)(
   expect(state.preparePrimary).toHaveBeenCalledWith({ deferSmoke: windows })
   if (!target.startsWith('mac-')) expect(state.commandLink).not.toHaveBeenCalled()
   else expect(state.commandLink).toHaveBeenCalledWith(join(runtime, 'cli'), arch, '12.0')
+})
+
+it('prepares linux-riscv64 from a supplied Electron distribution without downloading one', async () => {
+  state.target = 'linux-riscv64'
+  const supplied = join(state.root, 'supplied-electron')
+  mkdirSync(supplied)
+  const executable = Buffer.alloc(64)
+  executable.writeUInt32BE(0x7f454c46, 0)
+  executable[4] = 2
+  executable[5] = 1
+  executable.writeUInt16LE(243, 18)
+  writeFileSync(join(supplied, 'electron'), executable)
+  writeFileSync(join(supplied, 'version'), '44.13.3\n')
+  vi.stubEnv('DSH_DESKTOP_ELECTRON_DIST', supplied)
+  await import('../scripts/prepare-runtime.ts')
+  expect(state.extractElectron).not.toHaveBeenCalled()
+  expect(readFileSync(join(state.root, 'electron', 'version'), 'utf8')).toBe('44.13.3\n')
+  expect(JSON.parse(readFileSync(join(state.root, 'runtime', 'versions.json'), 'utf8'))).toEqual({
+    schemaVersion: 1, node: '24.18.1', pnpm: '11.7.0',
+  })
 })
 
 it.each([

@@ -294,3 +294,10 @@ it.each([
     expect(plan?.artifacts[1]?.contents).toContain(`${origin}/${prefix}/bin/linux-x64/${filename}`)
   }
 })
+
+
+it('rejects retaining the local-only RISC-V package for publication', () => {
+  expect(() => resolveDesktopRetentionRunner({
+    DSH_DESKTOP_TARGET_PLATFORM: 'linux', DSH_DESKTOP_TARGET_ARCH: 'riscv64',
+  })).toThrow('linux-riscv64 supports local unsigned packages only')
+})

@@ -140,8 +140,15 @@ function checkHtml() {
 }
 
 try {
-  const builtin = requireRuntime('node-addon-require-builtin')
-  assert.equal(typeof builtin.requireBuiltin('internal/modules/esm/loader').getOrInitializeCascadedLoader, 'function')
+  // Linux riscv64 Electron has no native require-builtin addon; its runtime resolution uses --expose-internals.
+  if (process.platform === 'linux' && process.arch === 'riscv64') {
+    const loader = requireRuntime('internal/modules/esm/loader')
+    assert.equal(typeof loader.getOrInitializeCascadedLoader, 'function')
+  }
+  else {
+    const builtin = requireRuntime('node-addon-require-builtin')
+    assert.equal(typeof builtin.requireBuiltin('internal/modules/esm/loader').getOrInitializeCascadedLoader, 'function')
+  }
   console.error('runtime payload: pnpm')
   await checkPnpm(resourcesRuntime)
   console.error('runtime payload: koffi')

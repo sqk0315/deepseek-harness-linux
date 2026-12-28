@@ -10,6 +10,7 @@ import { retainDesktopRelease, type DesktopRetainedSource } from '@deepseek-ai/d
 import { validateDesktopBuildVersion } from './desktop-build-version.mjs'
 import { desktopPublishRunnersSchema } from '@deepseek-ai/dsh-desktop-publisher/desktop-publish-targets.ts'
 import { desktopPublishQualificationError } from '@deepseek-ai/dsh-desktop-publisher/desktop-publish-qualification.mjs'
+import { desktopPublishTarget } from './desktop-publish-target.ts'
 
 export { desktopReleasesRoot } from '@deepseek-ai/dsh-desktop-publisher/desktop-releases-root.ts'
 
@@ -25,7 +26,7 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
  * @returns The exact label used by the later GitHub archival job.
  */
 export function resolveDesktopRetentionRunner(env: NodeJS.ProcessEnv): string {
-  const target = resolveDesktopBuildTarget(env)
+  const target = desktopPublishTarget(resolveDesktopBuildTarget(env))
   const routes = desktopPublishRunnersSchema.parse(JSON.parse(required(env, 'DESKTOP_PUBLISH_RUNNERS')))
   const route = routes[required(env, 'RUNNER_NAME')]
   if (!route || !route.target.includes(target)
@@ -42,7 +43,7 @@ export function resolveDesktopRetentionRunner(env: NodeJS.ProcessEnv): string {
  * @returns Retained directory, including explicitly qualified debugging packages.
  */
 export async function retainDesktopCi(env: NodeJS.ProcessEnv, appRoot = resolve(import.meta.dirname, '..')): Promise<string> {
-  const target = resolveDesktopBuildTarget(env)
+  const target = desktopPublishTarget(resolveDesktopBuildTarget(env))
   const runnerLabel = resolveDesktopRetentionRunner(env)
   const windows = target.startsWith('win-')
   const linux = target === 'linux-x64'

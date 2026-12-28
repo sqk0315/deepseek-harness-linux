@@ -37,6 +37,8 @@ describe('Ubuntu package settings', () => {
   it('names the archive beside the other artifacts of the build', () => {
     expect(linuxPackageFilename('0.3.0-rc.2', '-unsigned')).toBe('deepseek-harness-0.3.0-rc.2-linux-x86_64-unsigned.deb')
     expect(linuxPackageFilename('0.3.0', '')).toBe('deepseek-harness-0.3.0-linux-x86_64.deb')
+    expect(linuxPackageFilename('0.3.0-rc.2', '-unsigned', 'riscv64'))
+      .toBe('deepseek-harness-0.3.0-rc.2-linux-riscv64-unsigned.deb')
   })
 
   it('defaults the update feed of a local package to this repository and keeps one trailing slash', () => {

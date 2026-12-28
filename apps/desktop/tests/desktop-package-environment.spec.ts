@@ -174,6 +174,20 @@ describe('Desktop local packaging configuration', () => {
     }
   })
 
+  it('keeps the supplied Electron distribution for a local RISC-V package and requires it', async () => {
+    await withDirectory(async (directory) => {
+      const local = localUnsignedPackageEnvironment({ DSH_DESKTOP_ELECTRON_DIST: directory, DSH_DESKTOP_APP_ID: 'stale' })
+      expect(local.DSH_DESKTOP_ELECTRON_DIST).toBe(directory)
+      expect(local.DSH_DESKTOP_APP_ID).toBe('com.deepseek.harness')
+      const target = { platform: 'linux', arch: 'riscv64' } as const
+      expect(() => { validateDesktopPackageEnvironment(local, target, { unsigned: true, deb: true }) }).not.toThrow()
+      expect(() => {
+        validateDesktopPackageEnvironment({ ...local, DSH_DESKTOP_ELECTRON_DIST: undefined }, target, { unsigned: true, deb: true })
+      }).toThrow('DSH_DESKTOP_ELECTRON_DIST')
+      expect(() => { validateDesktopPackageEnvironment(local, target, { deb: true }) }).toThrow('local unsigned builds only')
+    })
+  })
+
   it('preserves the machine package cache when loading a release file', async () => {
     await withDirectory(async (directory) => {
       await writeFile(join(directory, '.env.windows'), '')

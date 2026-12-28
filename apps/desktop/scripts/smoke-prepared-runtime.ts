@@ -23,6 +23,7 @@ export async function smokePreparedRuntime(
   root: string, node: string, resourcesRuntime: string, descriptor: DesktopRuntimeDescriptor,
 ): Promise<void> {
   const cache = await mkdtemp(join(tmpdir(), 'desktop-native-smoke-'))
+  const riscv = descriptor.platform === 'linux' && descriptor.arch === 'riscv64'
   const environment = { ...scrubWindowsSigningEnvironment(process.env), NODE_OPTIONS: '',
     NARB_NATIVE_CACHE_DIR: cache, NARB_DISABLE_NATIVE_CACHE: '0' }
   try {
@@ -32,8 +33,14 @@ export async function smokePreparedRuntime(
       console.log('desktop runtime: Windows execution deferred to the ' + descriptor.arch + ' host')
       return
     }
+    if (descriptor.platform === 'linux' && descriptor.arch === 'riscv64'
+      && (process.platform !== 'linux' || process.arch !== 'riscv64')) {
+      console.log('desktop runtime: Linux riscv64 execution deferred to the riscv64 host')
+      return
+    }
     const { stdout } = await promisify(execFile)(node, [
-      '--expose-internals', resolve(import.meta.dirname, '../tests/fixtures/runtime-payload-smoke.mjs'), root, resourcesRuntime,
+      '--expose-internals', ...(riscv ? ['--no-sparkplug', '--no-maglev'] : []),
+      resolve(import.meta.dirname, '../tests/fixtures/runtime-payload-smoke.mjs'), root, resourcesRuntime,
     ], { timeout: 120_000, windowsHide: true,
       env: desktopNodeEnvironment(node, join(resourcesRuntime, 'bin'), environment) }).catch((error: unknown) => {
       if (error instanceof Error) {

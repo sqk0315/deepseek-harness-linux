@@ -260,6 +260,10 @@ export class DesktopHostProcess {
     const { inspectPort, primaryRuntime, packageManager, frameReceiverPath, environment = process.env, channels = [] } = this.options
     const child = spawn(this.node, [
       '--expose-internals',
+      // The riscv64 V8 build also crashes or hangs when compiling very large WebAssembly modules with
+      // background workers, so the Desktop Host and its Office workers use eager single-threaded wasm.
+      ...(process.platform === 'linux' && process.arch === 'riscv64'
+        ? ['--no-sparkplug', '--no-maglev', '--no-wasm-lazy-compilation', '--single-threaded'] : []),
       ...(inspectPort === undefined ? [] : [`--inspect=127.0.0.1:${String(inspectPort)}`]),
       entry,
       this.runtimeDir,

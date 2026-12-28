@@ -16,6 +16,7 @@ describe('desktop build paths', () => {
     const x64 = desktopTargetBuildPaths('mac-x64')
     const windows = desktopTargetBuildPaths('win-x64')
     const windowsArm64 = desktopTargetBuildPaths('win-arm64')
+    const linuxRiscv = desktopTargetBuildPaths('linux-riscv64')
     const mutableKeys = [
       'root',
       'artifacts',
@@ -32,11 +33,12 @@ describe('desktop build paths', () => {
     ] as const
 
     for (const key of mutableKeys) {
-      expect(new Set([arm64[key], x64[key], windows[key], windowsArm64[key]]).size).toBe(4)
+      expect(new Set([arm64[key], x64[key], windows[key], windowsArm64[key], linuxRiscv[key]]).size).toBe(5)
     }
     expect(arm64.artifacts).toContain(join('targets', 'mac-arm64', 'artifacts'))
     expect(x64.dsh).toContain(join('targets', 'mac-x64', 'dsh'))
     expect(windows.runtime).toContain(join('targets', 'win-x64', 'runtime'))
+    expect(linuxRiscv.root).toContain(join('targets', 'linux-riscv64'))
   })
 
   it('shares download and package caches outside target output directories', () => {
@@ -96,6 +98,14 @@ describe('desktop build paths', () => {
     })
   })
 
+  it('locates the assembled RISC-V Linux application in the shared linux-unpacked directory', () => {
+    const paths = desktopTargetBuildPaths('linux-riscv64')
+    const unpacked = join(paths.unsignedArtifacts, 'linux-unpacked')
+    expect(unpackedDesktopPaths(paths.unsignedArtifacts, 'linux-riscv64')).toEqual({
+      executable: join(unpacked, 'deepseek-harness'), resources: join(unpacked, 'resources'),
+    })
+  })
+
   it('maps every target to the platform and architecture of the payload it prepares', () => {
     expect(desktopTargetPlatform('mac-arm64')).toEqual({ platform: 'darwin', arch: 'arm64' })
     expect(desktopTargetPlatform('mac-x64')).toEqual({ platform: 'darwin', arch: 'x64' })
@@ -112,6 +122,9 @@ describe('desktop build paths', () => {
     expect(resolveDesktopBuildTarget({}, 'win32', 'x64')).toBe('win-x64')
     expect(resolveDesktopBuildTarget({}, 'linux', 'x64')).toBe('linux-x64')
     expect(desktopTargetPlatform('linux-x64')).toEqual({ platform: 'linux', arch: 'x64' })
+    expect(desktopTargetPlatform('linux-riscv64')).toEqual({ platform: 'linux', arch: 'riscv64' })
+    expect(resolveDesktopBuildTarget({ DSH_DESKTOP_TARGET_PLATFORM: 'linux', DSH_DESKTOP_TARGET_ARCH: 'riscv64' }, 'linux', 'x64'))
+      .toBe('linux-riscv64')
     expect(() => desktopTargetBuildPaths('linux-arm64' as 'mac-x64')).toThrow(/unsupported target/u)
   })
 })

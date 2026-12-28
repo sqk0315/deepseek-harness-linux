@@ -51,6 +51,7 @@ export async function smokeDesktopRuntime(
   const host = new DesktopHostProcess(node, root, profile, {
     environment: hostEnvironment, primaryRuntime: join(resourcesRuntime, 'primary-runtime'),
     packageManager: { pnpm: join(resourcesRuntime, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'), nodeBin: join(resourcesRuntime, 'bin') },
+    onFailure: (error) => { console.error(`desktop runtime: Host failure: ${error.message}`) },
   })
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -74,8 +75,11 @@ export function apply(ctx) {
     writeFileSync(join(installedPlugin, 'bundle.yml'), `- insert:\n    - id: ${installedName}\n      name: ${installedName}\n      inject: [webServer]\n`)
     appendFileSync(join(profile, 'pnpm-workspace.yaml'), 'offline: true\nupdateNotifier: false\n')
     const cli = join(root, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js')
+    const riscv = runtime.arch === 'riscv64'
+    const riscvFlags = riscv ? ['--no-sparkplug', '--no-maglev'] : []
+    const officeTimeoutMs = riscv ? 600_000 : 120_000
     const runCli = (args: string[]) => promisify(execFile)(node,
-      ['--expose-internals', cli, 'plugin', '--profile', 'desktop', ...args],
+      ['--expose-internals', ...riscvFlags, cli, 'plugin', '--profile', 'desktop', ...args],
       { cwd: home, env: { ...hostEnvironment, ELECTRON_RUN_AS_NODE: '1' }, timeout: 120_000, windowsHide: true })
     await runCli(['add', `file:${installedPlugin}`, '--offline', '--ignore-scripts'])
     const installedEntry = join(profile, 'node_modules', installedName, 'index.js')
@@ -144,7 +148,7 @@ export function apply(ctx) {
           response.end(inspect(error, { depth: 5 }))
         }
       } }))
-    ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-office-operations/' + input.extension,
+    ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-office-images/' + input.extension,
       async handler(_request, response) {
         try {
           const bytes = Buffer.from(input.bytes, 'base64')
@@ -152,23 +156,49 @@ export function apply(ctx) {
             async read() { return { bytes, version: 'fixture' } } })
           const rendered = await ctx.officeKit.renderImages({ extension: input.extension, source: source('images'),
             maxImages: 4, maxPixels: 16777216, maxDimension: 8192, maxBytes: 64 * 1024 * 1024 })
-          const format = { docx: 'odt', xlsx: 'ods', pptx: 'odp' }[input.extension]
-          const converted = await ctx.officeKit.convertTo({ extension: input.extension, format,
-            source: source('convert'), output: { owner: 'desktop-smoke', name: 'converted.' + format } })
-          const recalculated = input.extension === 'xlsx'
-            ? await ctx.officeKit.recalculate({ extension: 'xlsx', format: 'xlsx', source: source('recalculate'),
-              output: { owner: 'desktop-smoke', name: 'recalculated.xlsx' } })
-            : undefined
           response.end(JSON.stringify({
             images: rendered.images.map(image => Buffer.from(image.png.subarray(0, 8)).toString('hex')),
-            converted: (await readFile(converted.path)).subarray(0, 4).toString('hex'),
-            recalculated: recalculated === undefined ? null : (await readFile(recalculated.path)).subarray(0, 4).toString('hex'),
           }))
         } catch (error) {
           response.statusCode = 500
           response.end(inspect(error, { depth: 5 }))
         }
       } }))
+    ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-office-convert/' + input.extension,
+      async handler(_request, response) {
+        try {
+          const bytes = Buffer.from(input.bytes, 'base64')
+          const source = (operation) => ({ key: 'desktop-smoke-' + operation + '-' + input.extension, version: 'fixture', bytes: bytes.length,
+            async read() { return { bytes, version: 'fixture' } } })
+          const format = { docx: 'odt', xlsx: 'ods', pptx: 'odp' }[input.extension]
+          const converted = await ctx.officeKit.convertTo({ extension: input.extension, format,
+            source: source('convert'), output: { owner: 'desktop-smoke', name: 'converted.' + format } })
+          response.end(JSON.stringify({
+            converted: (await readFile(converted.path)).subarray(0, 4).toString('hex'),
+          }))
+        } catch (error) {
+          response.statusCode = 500
+          response.end(inspect(error, { depth: 5 }))
+        }
+      } }))
+    if (input.extension === 'xlsx') {
+      ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-office-recalculate/xlsx',
+        async handler(_request, response) {
+          try {
+            const bytes = Buffer.from(input.bytes, 'base64')
+            const source = (operation) => ({ key: 'desktop-smoke-' + operation + '-' + input.extension, version: 'fixture', bytes: bytes.length,
+              async read() { return { bytes, version: 'fixture' } } })
+            const recalculated = await ctx.officeKit.recalculate({ extension: 'xlsx', format: 'xlsx', source: source('recalculate'),
+              output: { owner: 'desktop-smoke', name: 'recalculated.xlsx' } })
+            response.end(JSON.stringify({
+              recalculated: (await readFile(recalculated.path)).subarray(0, 4).toString('hex'),
+            }))
+          } catch (error) {
+            response.statusCode = 500
+            response.end(inspect(error, { depth: 5 }))
+          }
+        } }))
+    }
   }
 }
 `)
@@ -182,8 +212,11 @@ export function apply(ctx) {
     manifest.dsh.profile.bundles.push(pluginName)
     writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest))
     writeFileSync(join(profile, 'cordis.patch.yml'), '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n')
+    const readyTimeoutMs = riscv ? 300_000 : 120_000
     const ready = await Promise.race([host.start(), new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { reject(new Error('desktop runtime: Host readiness exceeded 120 seconds')) }, 120_000)
+      timer = setTimeout(() => {
+        reject(new Error(`desktop runtime: Host readiness exceeded ${readyTimeoutMs / 1000} seconds`))
+      }, readyTimeoutMs)
     })])
     clearTimeout(timer)
     const cookie = ready.authenticationCookie
@@ -208,7 +241,7 @@ export function apply(ctx) {
     console.log('desktop runtime: packaged Office skills listed and loaded')
     for (const { extension } of inputs) {
       const converted = await fetch(new URL(`/desktop-smoke-office/${extension}`, ready.url), {
-        headers: { cookie }, signal: AbortSignal.timeout(120_000),
+        headers: { cookie }, signal: AbortSignal.timeout(officeTimeoutMs),
       })
       if (!converted.ok) throw new Error(`desktop runtime: ${extension} conversion failed: ${await converted.text()}`)
       const pdf = Buffer.from(await converted.arrayBuffer())
@@ -216,17 +249,38 @@ export function apply(ctx) {
         || !pdf.subarray(-1024).toString().trimEnd().endsWith('%%EOF')) {
         throw new Error(`desktop runtime: invalid ${extension} PDF output`)
       }
+      console.log(`desktop runtime: ${extension} to PDF passed`)
     }
     for (const { extension } of inputs) {
-      const operations = await fetch(new URL(`/desktop-smoke-office-operations/${extension}`, ready.url), {
-        headers: { cookie }, signal: AbortSignal.timeout(240_000),
+      const images = await fetch(new URL(`/desktop-smoke-office-images/${extension}`, ready.url), {
+        headers: { cookie }, signal: AbortSignal.timeout(officeTimeoutMs),
       })
-      if (!operations.ok) throw new Error(`desktop runtime: ${extension} Office operations failed: ${await operations.text()}`)
-      const result = await operations.json() as { images: string[]; converted: string; recalculated: string | null }
-      // PNG images, then ZIP containers for OpenDocument and XLSX outputs.
-      if (result.images.length === 0 || result.images.some(signature => signature !== '89504e470d0a1a0a')
-        || result.converted !== '504b0304' || (extension === 'xlsx' ? result.recalculated !== '504b0304' : result.recalculated !== null)) {
-        throw new Error(`desktop runtime: invalid ${extension} Office operation output: ${JSON.stringify(result)}`)
+      if (!images.ok) throw new Error(`desktop runtime: ${extension} image rendering failed: ${await images.text()}`)
+      const rendered = await images.json() as { images: string[] }
+      if (rendered.images.length === 0 || rendered.images.some(signature => signature !== '89504e470d0a1a0a')) {
+        throw new Error(`desktop runtime: invalid ${extension} image rendering output: ${JSON.stringify(rendered)}`)
+      }
+      console.log(`desktop runtime: ${extension} image rendering passed`)
+      const convert = await fetch(new URL(`/desktop-smoke-office-convert/${extension}`, ready.url), {
+        headers: { cookie }, signal: AbortSignal.timeout(officeTimeoutMs),
+      })
+      if (!convert.ok) throw new Error(`desktop runtime: ${extension} format conversion failed: ${await convert.text()}`)
+      const converted = await convert.json() as { converted: string }
+      // ZIP containers for OpenDocument and XLSX outputs.
+      if (converted.converted !== '504b0304') {
+        throw new Error(`desktop runtime: invalid ${extension} format conversion output: ${JSON.stringify(converted)}`)
+      }
+      console.log(`desktop runtime: ${extension} format conversion passed`)
+      if (extension === 'xlsx') {
+        const recalculate = await fetch(new URL('/desktop-smoke-office-recalculate/xlsx', ready.url), {
+          headers: { cookie }, signal: AbortSignal.timeout(officeTimeoutMs),
+        })
+        if (!recalculate.ok) throw new Error(`desktop runtime: xlsx recalculation failed: ${await recalculate.text()}`)
+        const recalculated = await recalculate.json() as { recalculated: string }
+        if (recalculated.recalculated !== '504b0304') {
+          throw new Error(`desktop runtime: invalid xlsx recalculation output: ${JSON.stringify(recalculated)}`)
+        }
+        console.log('desktop runtime: xlsx recalculation passed')
       }
     }
     console.log('desktop runtime: DOCX, XLSX, PPTX to PDF, image rendering, conversion, and recalculation passed')

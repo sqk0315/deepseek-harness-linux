@@ -64,7 +64,7 @@ async function main(): Promise<void> {
     ...(pnpm === undefined ? {} : {
       packageManager: {
         command: process.execPath,
-        args: ['--expose-internals', pnpm],
+        args: ['--expose-internals', ...(process.platform === 'linux' && process.arch === 'riscv64' ? ['--no-sparkplug', '--no-maglev'] : []), pnpm],
         env: {
           ELECTRON_RUN_AS_NODE: '1',
           DSH_DESKTOP_NODE_EXECUTABLE: process.execPath,

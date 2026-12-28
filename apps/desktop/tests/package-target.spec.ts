@@ -26,6 +26,10 @@ describe('desktop package target', () => {
     expect(resolveDesktopPackageTarget('win-arm64', 'win32', 'x64')).toMatchObject({
       platform: 'win32', arch: 'arm64', builderPlatform: '--win', builderArch: '--arm64',
     })
+    expect(resolveDesktopPackageTarget('linux-riscv64', 'linux', 'x64')).toMatchObject({
+      platform: 'linux', arch: 'riscv64', builderPlatform: '--linux', builderArch: '--x64',
+    })
+    expect(resolveDesktopPackageTarget('linux-riscv64', 'linux', 'riscv64').arch).toBe('riscv64')
   })
 
   it('defaults to ARM64 on Windows ARM64 and allows an explicit x64 target', () => {
@@ -44,8 +48,23 @@ describe('desktop package target', () => {
   it('adds the Ubuntu package to the Linux target alone and never to preparation', () => {
     expect(parseDesktopPackageInvocation(['--deb'], 'linux', 'x64').deb).toBe(true)
     expect(parseDesktopPackageInvocation(['--unsigned', '--deb', '--dir'], 'linux', 'x64')).toMatchObject({ unsigned: true, deb: true, directory: true })
-    expect(() => { parseDesktopPackageInvocation(['--deb'], 'darwin', 'arm64') }).toThrow(/--deb requires the linux-x64 target/u)
+    expect(() => { parseDesktopPackageInvocation(['--deb'], 'darwin', 'arm64') }).toThrow(/--deb requires a Linux target/u)
     expect(() => { parseDesktopPackageInvocation(['--deb', '--prepare-only'], 'linux', 'x64') }).toThrow(/--deb cannot use --prepare-only/u)
+  })
+
+  it('builds a local unsigned Debian package for RISC-V only, always as a directory', () => {
+    const invocation = parseDesktopPackageInvocation(['linux-riscv64', '--unsigned', '--deb', '--dir'], 'linux', 'riscv64')
+    expect(invocation).toMatchObject({ unsigned: true, deb: true, directory: true })
+    expect(desktopElectronBuilderArguments(invocation.target, false)).toEqual([
+      'exec', 'electron-builder', '--config', 'electron-builder.config.mjs',
+      '--linux', '--x64', '--publish', 'never', '--dir',
+    ])
+    expect(() => parseDesktopPackageInvocation(['linux-riscv64'], 'linux', 'riscv64'))
+      .toThrow(/supports local unsigned builds only/u)
+    expect(() => parseDesktopPackageInvocation(['linux-riscv64', '--deb'], 'linux', 'x64'))
+      .toThrow(/supports local unsigned builds only/u)
+    expect(() => parseDesktopPackageInvocation(['linux-riscv64', '--unsigned', '--deb', '--prepare-only'], 'linux', 'x64'))
+      .toThrow(/--unsigned cannot use --prepare-only/u)
   })
 
   it('allows an Apple Silicon host to build the Intel target through Rosetta', () => {
@@ -54,6 +73,8 @@ describe('desktop package target', () => {
 
   it('rejects unsupported targets and hosts before building', () => {
     expect(() => resolveDesktopPackageTarget('linux-x64', 'linux', 'arm64')).toThrow(/Linux x64/u)
+    expect(() => resolveDesktopPackageTarget('linux-riscv64', 'darwin', 'x64')).toThrow(/Linux x64 or riscv64 build host/u)
+    expect(() => resolveDesktopPackageTarget('linux-riscv64', 'linux', 'arm64')).toThrow(/Linux x64 or riscv64 build host/u)
     expect(() => resolveDesktopPackageTarget('win-x64', 'darwin', 'arm64')).toThrow(/Windows build host/u)
     expect(() => resolveDesktopPackageTarget('mac-arm64', 'darwin', 'x64')).toThrow(/Apple Silicon/u)
     expect(() => resolveDesktopPackageTarget('mac-arm64', 'linux', 'arm64')).toThrow(/macOS/u)

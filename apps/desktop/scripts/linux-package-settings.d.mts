@@ -44,6 +44,7 @@ export function debianPackageVersion(version: string): string
  * Name the Ubuntu package archive of one build.
  * @param version Desktop build version that names the artifacts.
  * @param suffix Filename marker of the packaging mode.
+ * @param arch Target CPU; defaults to the linux-x64 target.
  * @returns Archive file name.
  */
-export function linuxPackageFilename(version: string, suffix: string): string
+export function linuxPackageFilename(version: string, suffix: string, arch?: 'x64' | 'riscv64'): string

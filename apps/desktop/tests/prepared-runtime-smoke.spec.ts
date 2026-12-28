@@ -55,6 +55,29 @@ it('skips running Windows ARM64 binaries on an x64 build host', async () => {
   expect(smokeDesktopRuntime).not.toHaveBeenCalled()
 })
 
+it('defers running RISC-V binaries on an x64 build host', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'riscv-cross-smoke-'))
+  roots.push(root)
+  const descriptor = { ...runtimeFixture(root), platform: 'linux' as const, arch: 'riscv64' }
+  vi.stubGlobal('process', Object.create(process, { platform: { value: 'linux' }, arch: { value: 'x64' } }))
+  await smokePreparedRuntime(root, join(root, 'electron'), root, descriptor)
+  expect(payload).not.toHaveBeenCalled()
+  expect(smokeDesktopRuntime).not.toHaveBeenCalled()
+})
+
+it('runs a RISC-V target without Sparkplug or Maglev on a riscv64 host', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'riscv-native-smoke-'))
+  roots.push(root)
+  const descriptor = { ...runtimeFixture(root), platform: 'linux' as const, arch: 'riscv64' }
+  vi.stubGlobal('process', Object.create(process, { platform: { value: 'linux' }, arch: { value: 'riscv64' } }))
+  await smokePreparedRuntime(root, join(root, 'electron'), root, descriptor)
+  expect(payload).toHaveBeenCalledOnce()
+  expect(payload.mock.calls[0]![1]).toEqual(expect.arrayContaining(['--expose-internals', '--no-sparkplug', '--no-maglev']))
+  expect(payload.mock.calls[0]![2]).toMatchObject({ env: { NODE_OPTIONS: '' } })
+  expect(smokeDesktopRuntime).toHaveBeenCalledOnce()
+  expect(vi.mocked(smokeDesktopRuntime).mock.calls[0]![3].NODE_OPTIONS).toBe('')
+})
+
 it('smokes an x64 target verified on an arm64 build host without revalidating against the host', async () => {
   const root = mkdtempSync(join(tmpdir(), 'prepared-runtime-target-'))
   roots.push(root)

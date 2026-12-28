@@ -116,6 +116,10 @@ afterEach(async () => {
   })))
 })
 
+it('rejects publishing the local-only RISC-V package', async () => {
+  await expect(createDesktopUploadPlan('linux-riscv64')).rejects.toThrow('linux-riscv64 supports local unsigned packages only')
+})
+
 describe('desktop upload plan', () => {
   it('uploads only the selected latest installer to each deployment using the existing COS transport', async () => {
     const published = []

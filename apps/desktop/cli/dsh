@@ -15,4 +15,11 @@ case "$(uname -s)" in
   Linux) executable="$resources/../deepseek-harness" ;;
   *) executable="$resources/../MacOS/DeepSeek Harness" ;;
 esac
+case "$(uname -m)" in
+  riscv64)
+    # The Linux riscv64 V8 crashes in Sparkplug and Maglev, and hangs or crashes on large WebAssembly
+    # modules unless compilation is eager and single-threaded; keep TurboFan and WebAssembly.
+    ELECTRON_RUN_AS_NODE=1 exec "$executable" --expose-internals --no-sparkplug --no-maglev --no-wasm-lazy-compilation --single-threaded "$resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js" "$@"
+    ;;
+esac
 ELECTRON_RUN_AS_NODE=1 exec "$executable" --expose-internals "$resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js" "$@"

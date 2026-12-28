@@ -19,10 +19,11 @@ const ENVIRONMENT_MARKER = '--- dsh native build environment ---'
  */
 export function matchingArchitecture(bytes, target) {
   if (target.platform === 'linux') {
-    // ELF64 little-endian headers carry e_machine at byte 18 (EM_X86_64 or EM_AARCH64).
+    // ELF64 little-endian headers carry e_machine at byte 18 (EM_X86_64, EM_AARCH64 or EM_RISCV).
     if (bytes.length < 64 || bytes.readUInt32BE(0) !== 0x7f454c46 || bytes[4] !== 2 || bytes[5] !== 1) return false
     const machine = bytes.readUInt16LE(18)
     return (target.arch === 'x64' && machine === 62) || (target.arch === 'arm64' && machine === 183)
+      || (target.arch === 'riscv64' && machine === 243)
   }
   if (target.platform === 'darwin') {
     if (bytes.length < 8 || bytes.readUInt32LE(0) !== 0xfeedfacf) return false

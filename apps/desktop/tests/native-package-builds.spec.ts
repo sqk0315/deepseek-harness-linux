@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { matchingArchitecture, nativeBuildEnvironment, parseDeveloperEnvironment, vcvarsallTarget } from '../scripts/native-package-builds.mjs'
 
-const targets = ['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'] as const
+const targets = ['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64', 'linux-x64', 'linux-arm64', 'linux-riscv64'] as const
 
 function binaryFor(platform: string, arch: string): Buffer {
   const binary = Buffer.alloc(80)
@@ -15,7 +15,7 @@ function binaryFor(platform: string, arch: string): Buffer {
     binary.writeUInt32BE(0x7f454c46, 0)
     binary[4] = 2
     binary[5] = 1
-    binary.writeUInt16LE(arch === 'x64' ? 62 : 183, 18)
+    binary.writeUInt16LE(arch === 'x64' ? 62 : arch === 'arm64' ? 183 : 243, 18)
   } else {
     binary.writeUInt16LE(0x5a4d, 0)
     binary.writeUInt32LE(64, 0x3c)

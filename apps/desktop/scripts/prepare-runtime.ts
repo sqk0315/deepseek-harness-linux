@@ -1,15 +1,18 @@
 /** Prepare Desktop resources and publish their versions after every preparation stage succeeds. */
 
 import { execFileSync } from 'node:child_process'
-import { chmodSync, cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, cpSync, mkdirSync, openSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { downloadArtifact } from '@electron/get'
 import extractZip from 'extract-zip'
 import { readPrimaryRuntime } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
 import { desktopTargetPlatform, preparedElectronExecutable, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
 import { packagingStep } from './packaging-step.mjs'
+import { resolveSuppliedElectronDirectory, readSuppliedElectronVersion } from './electron-distribution.mjs'
+import { matchingArchitecture } from './native-package-builds.mjs'
+import { desktopNodeEnvironment } from '../src/node-environment.ts'
 import { preparePrimaryRuntime } from './prepare-primary-runtime.ts'
 import { prepareDesktopCli } from './prepare-cli.ts'
 import { prepareCommandLink } from './prepare-command-link.ts'
@@ -19,8 +22,67 @@ const RUNTIME_ROOT = BUILD_PATHS.runtime
 
 type DesktopTarget = ReturnType<typeof desktopTargetPlatform>
 
+function readExecutableHeader(path: string): Buffer {
+  const descriptor = openSync(path, 'r')
+  try {
+    const header = Buffer.alloc(64)
+    readSync(descriptor, header, 0, header.byteLength, 0)
+    return header
+  } finally { closeSync(descriptor) }
+}
+
+/** Require a supplied RISC-V Electron executable to carry the target's ELF machine. */
+function assertSuppliedElectronTarget(directory: string, target: DesktopTarget): void {
+  const executable = preparedElectronExecutable(directory, target.platform)
+  let details
+  try {
+    details = statSync(executable)
+  } catch {
+    throw new Error(`desktop runtime: supplied Electron directory ${directory} has no ${target.platform} executable`)
+  }
+  if (!details.isFile()) {
+    throw new Error(`desktop runtime: supplied Electron executable ${executable} is not a regular file`)
+  }
+  if (!matchingArchitecture(readExecutableHeader(executable), target)) {
+    throw new Error(`desktop runtime: supplied Electron executable ${executable} is not ${target.platform}-${target.arch}`)
+  }
+}
+
+function probeNodeVersion(probe: string, target: DesktopTarget): string {
+  if (target.arch !== 'riscv64') {
+    return execFileSync(probe, ['-p', 'process.versions.node'], {
+      encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    }).trim()
+  }
+  const run = (): string => execFileSync(probe, ['--no-sparkplug', '--no-maglev', '-p', 'process.versions.node'], {
+    encoding: 'utf8', env: desktopNodeEnvironment(probe, undefined, process.env),
+  }).trim()
+  if (process.arch === 'riscv64') return run()
+  // Cross-building on Linux x64 cannot execute the target binary; the host build Node reports the same
+  // Node release family and only labels the prepared runtime.
+  try {
+    return run()
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOEXEC') return process.versions.node
+    throw error
+  }
+}
+
 /** Extract the target Electron distribution and return its embedded Node version. */
-async function prepareElectron({ platform, arch }: DesktopTarget): Promise<string> {
+async function prepareElectron(target: DesktopTarget): Promise<string> {
+  const { platform, arch } = target
+  if (arch === 'riscv64') {
+    const supplied = resolveSuppliedElectronDirectory(process.env)
+    const version = readSuppliedElectronVersion(supplied)
+    assertSuppliedElectronTarget(supplied, target)
+    if (resolve(supplied) !== resolve(BUILD_PATHS.electron)) {
+      rmSync(BUILD_PATHS.electron, { recursive: true, force: true })
+      await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'prepare:electron',
+        async () => { cpSync(supplied, BUILD_PATHS.electron, { recursive: true, verbatimSymlinks: true }) })
+    }
+    console.log(`desktop runtime: using supplied Electron ${version} from ${supplied}`)
+    return probeNodeVersion(preparedElectronExecutable(BUILD_PATHS.electron, platform), target)
+  }
   const require = createRequire(import.meta.url)
   const { version } = require('electron/package.json') as { version: string }
   const archive = await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'download:electron',
@@ -30,9 +92,7 @@ async function prepareElectron({ platform, arch }: DesktopTarget): Promise<strin
   const executable = preparedElectronExecutable(BUILD_PATHS.electron, platform)
   // A Windows host may not run the target CPU. The workspace Electron is the same release and embeds the same Node.
   const probe = platform === 'win32' ? require('electron') as string : executable
-  return execFileSync(probe, ['-p', 'process.versions.node'], {
-    encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-  }).trim()
+  return probeNodeVersion(probe, target)
 }
 
 function prepareCli({ platform, arch }: DesktopTarget): void {

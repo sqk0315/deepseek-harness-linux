@@ -13,6 +13,12 @@ it.each(['sharp', '@img/sharp-linux-x64', 'plugin/node_modules/@img/sharp-libvip
   expect(desktopRuntimeFileExclusion(path, windows, 'win32-x64')).toBeUndefined()
 })
 
+it('keeps the WASM LibreOffice engine for Linux RISC-V and omits native engines', () => {
+  const target = { platform: 'linux' as const, arch: 'riscv64' }
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/libreoffice-kit-wasm/assets/soffice.data', target, 'wasm')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/libreoffice-kit-linux-x64-glibc/bin/dsoffice', target, 'wasm')).toBeDefined()
+})
+
 it('excludes the ARM64 Koffi import library but keeps its binding', () => {
   const target = { platform: 'win32' as const, arch: 'arm64' }
   const dir = '@koromix/koffi-win32-arm64/win32_arm64/'

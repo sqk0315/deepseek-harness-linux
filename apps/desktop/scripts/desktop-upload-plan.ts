@@ -16,6 +16,7 @@ import {
   resolveDesktopUploadConfig,
 } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { desktopTargetBuildPaths, desktopTargetPlatform } from './desktop-build-paths.mjs'
+import { desktopPublishTarget } from './desktop-publish-target.ts'
 import { validateDesktopBuildVersion } from './desktop-build-version.mjs'
 
 export type { DesktopUploadArtifact, DesktopUploadPlan } from '@deepseek-ai/dsh-desktop-publisher/desktop-upload-types.ts'
@@ -154,9 +155,10 @@ export async function createDesktopUploadPlan(
   targetName: DesktopPackageTargetName,
   options: DesktopUploadPlanOptions = {},
 ): Promise<DesktopUploadPlan> {
-  const target = desktopTargetPlatform(targetName)
+  const publishTarget = desktopPublishTarget(targetName)
+  const target = desktopTargetPlatform(publishTarget)
   const update = resolveDesktopUploadConfig(options.environment ?? process.env, target.platform, target.arch)
-  const release = await validateDesktopUploadFiles(targetName, options)
+  const release = await validateDesktopUploadFiles(publishTarget, options)
   return { ...release, bucket: update.bucket, secretIdEnvName: update.secretIdEnvName, secretKeyEnvName: update.secretKeyEnvName }
 }
 
@@ -167,11 +169,12 @@ export async function createDesktopUploadPlan(
  * @returns Verified artifacts and build identity.
  */
 export async function validateDesktopUploadFiles(targetName: DesktopPackageTargetName, options: DesktopUploadPlanOptions) {
-  const target = desktopTargetPlatform(targetName)
+  const publishTarget = desktopPublishTarget(targetName)
+  const target = desktopTargetPlatform(publishTarget)
   const environment = options.environment ?? process.env
   const repositoryRoot = options.repositoryRoot ?? REPOSITORY_ROOT
   const appRoot = options.appRoot ?? APP_ROOT
-  const artifactsRoot = options.artifactsRoot ?? desktopTargetBuildPaths(targetName).artifacts
+  const artifactsRoot = options.artifactsRoot ?? desktopTargetBuildPaths(publishTarget).artifacts
   const dshVersion = options.packagedProductVersion ?? await manifestVersion(join(repositoryRoot, 'package.json'), 'dsh package')
   const desktopVersion = options.packagedProductVersion ?? await manifestVersion(join(appRoot, 'package.json'), 'desktop package')
   if (dshVersion !== desktopVersion) {
@@ -180,17 +183,17 @@ export async function validateDesktopUploadFiles(targetName: DesktopPackageTarge
 
   const update = resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch)
   const buildRecord = await jsonFile(
-    join(artifactsRoot, desktopBuildRecordFilename(targetName)),
-    `${targetName} package completion record`,
+    join(artifactsRoot, desktopBuildRecordFilename(publishTarget)),
+    `${publishTarget} package completion record`,
   )
   // Packaging wrote the version it published; reading it back keeps release settings out of shell variables.
-  const recordedVersion = stringField(buildRecord.version, `${targetName} package completion record.version`)
+  const recordedVersion = stringField(buildRecord.version, `${publishTarget} package completion record.version`)
   let buildVersion: string
   try {
     buildVersion = validateDesktopBuildVersion(recordedVersion, dshVersion)
   }
   catch (error) {
-    throw new Error(`desktop upload: ${targetName} package completion record holds ${recordedVersion}, which is not a build of dsh ${dshVersion}: ${
+    throw new Error(`desktop upload: ${publishTarget} package completion record holds ${recordedVersion}, which is not a build of dsh ${dshVersion}: ${
       error instanceof Error ? error.message : String(error)}`)
   }
   const expectedPackagedChannel = options.packagedChannel ?? update.channel
@@ -199,11 +202,11 @@ export async function validateDesktopUploadFiles(targetName: DesktopPackageTarge
     throw new Error('desktop upload: Linux completion record must identify a clean build commit for the packaged channel')
   }
   if (buildRecord.schemaVersion !== 1
-    || buildRecord.target !== targetName
+    || buildRecord.target !== publishTarget
     || (buildRecord.channel ?? 'nightly') !== expectedPackagedChannel
     || buildRecord.environment !== update.environment
     || buildRecord.publicUrl !== update.publicUrl) {
-    throw new Error(`desktop upload: ${targetName} package completion record for ${buildVersion} does not match the ${update.environment} update destination`)
+    throw new Error(`desktop upload: ${publishTarget} package completion record for ${buildVersion} does not match the ${update.environment} update destination`)
   }
 
   if (options.latest && expectedPackagedChannel !== 'stable') {
@@ -229,8 +232,8 @@ export async function validateDesktopUploadFiles(targetName: DesktopPackageTarge
     throw new Error(`desktop upload: ${metadataFilename}.files must contain exactly one target update file`)
   }
 
-  const base = `deepseek-harness-${buildVersion}-${targetName}`
-  const updaterInfo = updateFileInfo(metadata.files[0], `${metadataFilename}.files[0]`, desktopUpdatePayloadFilename(buildVersion, targetName))
+  const base = `deepseek-harness-${buildVersion}-${publishTarget}`
+  const updaterInfo = updateFileInfo(metadata.files[0], `${metadataFilename}.files[0]`, desktopUpdatePayloadFilename(buildVersion, publishTarget))
   if (target.platform === 'linux' && (object(metadata.files[0], 'files[0]').url !== updaterInfo.filename
     || (metadata.path !== undefined && metadata.path !== updaterInfo.filename)
     || (metadata.sha512 !== undefined && metadata.sha512 !== updaterInfo.sha512))) {
@@ -283,11 +286,11 @@ export async function validateDesktopUploadFiles(targetName: DesktopPackageTarge
     contents: dump(published),
   }
   artifacts.push(channelArtifact)
-  const latestFilename = options.latest ? desktopLatestInstallerFilename(targetName) : ''
+  const latestFilename = options.latest ? desktopLatestInstallerFilename(publishTarget) : ''
   const latestKey = `desktop/${latestFilename}`
   return {
     environment: update.environment,
-    target: targetName,
+    target: publishTarget,
     version: buildVersion,
     publicUrl: options.latest ? `${update.origin}/${latestKey}` : update.publicUrl,
     artifacts: options.latest ? [{ ...installerArtifact, filename: latestFilename, key: latestKey,

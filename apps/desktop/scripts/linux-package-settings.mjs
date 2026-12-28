@@ -102,8 +102,13 @@ export function debianPackageVersion(version) {
  * Name the Ubuntu package archive of one build, beside the other artifacts of the same build.
  * @param {string} version Desktop build version that names the artifacts.
  * @param {string} suffix Filename marker of the packaging mode.
+ * @param {'x64' | 'riscv64'} arch Target CPU; defaults to the linux-x64 target.
  * @returns {string} Archive file name.
  */
-export function linuxPackageFilename(version, suffix) {
-  return `deepseek-harness-${version}-linux-x86_64${suffix}.deb`
+export function linuxPackageFilename(version, suffix, arch = 'x64') {
+  if (arch !== 'x64' && arch !== 'riscv64') {
+    throw new Error(`desktop package: no Ubuntu package name for architecture ${String(arch)}`)
+  }
+  const token = arch === 'x64' ? 'x86_64' : arch
+  return `deepseek-harness-${version}-linux-${token}${suffix}.deb`
 }

@@ -106,6 +106,16 @@ describe('desktop build version discovery', () => {
     })).resolves.toBe(`${PRERELEASE}.${DATE}.6`)
   })
 
+  it('numbers RISC-V Linux packages from the clock and ignores x64 artifacts', async () => {
+    const artifactsRoot = await artifactsWith([
+      `deepseek-harness-${PRERELEASE}.${DATE}.5-linux-x86_64-unsigned.deb`,
+      `deepseek-harness-${PRERELEASE}.${DATE}.2-linux-riscv64-unsigned.deb`,
+    ])
+    await expect(suggestDesktopBuildVersion({
+      productVersion: PRERELEASE, target: 'linux-riscv64', environment: {}, clock: new Date(2026, 8, 21, 10, 15, 30), artifactsRoot,
+    })).resolves.toBe(`${PRERELEASE}.${DATE}.36930`)
+  })
+
   it('counts unsigned Windows artifacts written under their own suffix', async () => {
     const artifactsRoot = await artifactsWith([
       `deepseek-harness-${PRERELEASE}.${DATE}.2-win-x64-unsigned.exe`,

@@ -22,6 +22,11 @@ describe('production EdgeOne configuration', () => {
     expect(() => resolveDesktopPurgeConfig({ ...environment, ...patch }, 'mac-arm64')).toThrow(message)
   })
 
+  it('rejects local-only RISC-V packages before resolving production settings', () => {
+    expect(() => resolveDesktopPurgeConfig(environment, 'linux-riscv64'))
+      .toThrow('linux-riscv64 supports local unsigned packages only')
+  })
+
   it('uses the upload plan URL verbatim and derives only cache-only destinations', () => {
     const url = 'https://download.deepseek.com/changed/installer.dmg'
     expect(resolveDesktopPurgeConfig(environment, 'mac-arm64', url).publicUrl).toBe(url)

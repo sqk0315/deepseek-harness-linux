@@ -40,12 +40,23 @@ const LISTING_PAGE_SIZE = 1000
 /** Artifact name electron-builder writes for one build, on any platform; unsigned and unnotarized builds add a suffix. */
 const ARTIFACT = new RegExp(
   '(?:^|/)deepseek-harness-(?<version>.+)-(?<platform>mac|win|linux)'
-  + '-(?:arm64|x64|x86_64)(?:-unsigned|-unnotarized)?\.(?:exe|dmg|zip|deb|AppImage)$', 'u')
+  + '-(?<arch>arm64|x64|x86_64|riscv64)(?:-unsigned|-unnotarized)?\.(?:exe|dmg|zip|deb|AppImage)$', 'u')
 
 /** Platform token of the artifacts a target writes. */
 const ARTIFACT_PLATFORM = {
-  'win-x64': 'win', 'win-arm64': 'win', 'mac-arm64': 'mac', 'mac-x64': 'mac', 'linux-x64': 'linux',
+  'win-x64': 'win', 'win-arm64': 'win', 'mac-arm64': 'mac', 'mac-x64': 'mac', 'linux-x64': 'linux', 'linux-riscv64': 'linux',
 } as const
+
+/** Architecture tokens electron-builder and the Ubuntu package write for each target. */
+const ARTIFACT_ARCH = {
+  'win-x64': ['x64'], 'win-arm64': ['arm64'], 'mac-arm64': ['arm64'], 'mac-x64': ['x64'],
+  'linux-x64': ['x64', 'x86_64'], 'linux-riscv64': ['riscv64'],
+} as const
+
+/** Whether an artifact's platform and CPU tokens belong to one build target. */
+function artifactMatches(target: DesktopPackageTargetName, platform: string | undefined, arch: string | undefined): boolean {
+  return platform === ARTIFACT_PLATFORM[target] && ARTIFACT_ARCH[target].some(candidate => candidate === arch)
+}
 
 /** Inputs that decide which versions are already taken. */
 export interface DesktopBuildVersionSuggestionOptions {
@@ -104,7 +115,7 @@ function sequenceNumbers(versions: Iterable<string>, prefix: string): number[] {
 async function localVersions(target: DesktopPackageTargetName, artifactsRoot: string): Promise<string[]> {
   const entries = await readdir(artifactsRoot).catch(() => [])
   return entries.map(entry => ARTIFACT.exec(entry))
-    .filter(match => match?.groups?.platform === ARTIFACT_PLATFORM[target])
+    .filter(match => artifactMatches(target, match?.groups?.platform, match?.groups?.arch))
     .map(match => match?.groups?.version)
     .filter((version): version is string => version !== undefined && parse(version) !== null)
 }
@@ -116,7 +127,7 @@ async function localVersions(target: DesktopPackageTargetName, artifactsRoot: st
  */
 async function remoteVersions(options: DesktopBuildVersionSuggestionOptions): Promise<string[] | undefined> {
   // No Linux build is uploaded from here, so no bucket holds its versions.
-  if (options.target === 'linux-x64') return undefined
+  if (ARTIFACT_PLATFORM[options.target] === 'linux') return undefined
   const { platform, arch } = desktopTargetPlatform(options.target)
   // An unconfigured destination has nothing to be unique against; an invalid one must not be mistaken for it.
   if (options.environment[DESKTOP_AUTO_UPDATE_ENV] === undefined
@@ -153,7 +164,7 @@ async function remoteVersions(options: DesktopBuildVersionSuggestionOptions): Pr
       ])
       for (const key of page.keys) {
         const groups = ARTIFACT.exec(key)?.groups
-        const version = groups !== undefined && groups.platform === ARTIFACT_PLATFORM[options.target] ? groups.version : undefined
+        const version = artifactMatches(options.target, groups?.platform, groups?.arch) ? groups?.version : undefined
         if (version !== undefined && parse(version) !== null) versions.push(version)
       }
       marker = page.next
@@ -180,7 +191,7 @@ export async function suggestDesktopBuildVersion(options: DesktopBuildVersionSug
   const taken = published ?? await localVersions(options.target, options.artifactsRoot)
   const used = sequenceNumbers(taken, prefix)
   const first = used.length === 0 ? 1 : Math.max(...used) + 1
-  const next = options.target === 'linux-x64' ? Math.max(first, desktopBuildSecondOfDay(clock)) : first
+  const next = ARTIFACT_PLATFORM[options.target] === 'linux' ? Math.max(first, desktopBuildSecondOfDay(clock)) : first
   const suggestion = validateDesktopBuildVersion(`${prefix}${String(next)}`, options.productVersion)
   process.stdout.write(`desktop package: numbering ${suggestion} after ${String(used.length)} ${
     published === undefined ? 'local artifact' : 'published build'}${used.length === 1 ? '' : 's'} for ${prefix}*${

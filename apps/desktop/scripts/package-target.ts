@@ -12,6 +12,7 @@ import { desktopArtifactOutput, desktopTargetBuildPaths, type DesktopBuildTarget
 import { packageMacOSArtifacts, type DesktopPrepackagedArtifact } from './package-macos.ts'
 import { loadDesktopPackageEnvironment, localUnsignedPackageEnvironment, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
 import { linuxPackageFilename } from './linux-package-settings.mjs'
+import { desktopPublishTarget } from './desktop-publish-target.ts'
 import { createPackagingRun, recordPackagingEvent } from './packaging-run.mjs'
 import { withWindowsSigningStage } from './windows-signing-stage.mjs'
 import { prepareWindowsSignatureCacheDirectory, resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
@@ -56,13 +57,16 @@ export type DesktopPackageTargetName = DesktopBuildTarget
 export interface DesktopPackageTarget {
   readonly name: DesktopBuildTarget
   readonly platform: 'darwin' | 'win32' | 'linux'
-  readonly arch: 'arm64' | 'x64'
+  readonly arch: 'arm64' | 'x64' | 'riscv64'
   readonly builderPlatform: '--mac' | '--win' | '--linux'
   readonly builderArch: '--arm64' | '--x64'
 }
 
 const TARGETS: Record<DesktopBuildTarget, DesktopPackageTarget> = {
   'linux-x64': { name: 'linux-x64', platform: 'linux', arch: 'x64', builderPlatform: '--linux', builderArch: '--x64' },
+  // electron-builder has no riscv64 architecture; the supplied RISC-V Electron distribution is unpacked
+  // as if it were x64, and the build target environment keeps the real architecture for preparation.
+  'linux-riscv64': { name: 'linux-riscv64', platform: 'linux', arch: 'riscv64', builderPlatform: '--linux', builderArch: '--x64' },
   'mac-arm64': {
     name: 'mac-arm64',
     platform: 'darwin',
@@ -156,8 +160,9 @@ function writeReleaseRecord(
   }
   const buildVersion = resolveDesktopBuildVersion(environment, dshVersion)
   const packaged = resolveDesktopBuildCommit(environment)
+  const publishTarget = desktopPublishTarget(target.name)
   const update = resolveDesktopAutoUpdateConfig(environment, target.platform, target.arch)
-  const recordPath = join(artifactsRoot, desktopBuildRecordFilename(target.name))
+  const recordPath = join(artifactsRoot, desktopBuildRecordFilename(publishTarget))
   const temporaryPath = `${recordPath}.tmp`
   writeFileSync(temporaryPath, `${JSON.stringify({
     schemaVersion: 1,
@@ -188,8 +193,11 @@ export function resolveDesktopPackageTarget(
     throw new Error(`desktop package: unsupported target ${JSON.stringify(name)}; expected ${Object.keys(TARGETS).join(', ')}`)
   }
   const target = TARGETS[name]
-  if (target.platform === 'linux' && (hostPlatform !== 'linux' || hostArch !== 'x64')) {
+  if (target.platform === 'linux' && target.arch === 'x64' && (hostPlatform !== 'linux' || hostArch !== 'x64')) {
     throw new Error('desktop package: linux-x64 requires a Linux x64 build host')
+  }
+  if (target.platform === 'linux' && target.arch === 'riscv64' && (hostPlatform !== 'linux' || (hostArch !== 'x64' && hostArch !== 'riscv64'))) {
+    throw new Error('desktop package: linux-riscv64 requires a Linux x64 or riscv64 build host')
   }
   if (target.platform === 'win32' && hostPlatform !== 'win32') {
     throw new Error(`desktop package: ${name} requires a Windows build host`)
@@ -255,7 +263,7 @@ export function parseDesktopPackageInvocation(
   if (positionals.length > 1) throw new Error('desktop package: expected at most one target')
   const name = positionals[0] ?? hostTargetName(hostPlatform, hostArch)
   if (values.unsigned && values['prepare-only']) throw new Error('desktop package: --unsigned cannot use --prepare-only')
-  if (values.deb && name !== 'linux-x64') throw new Error('desktop package: --deb requires the linux-x64 target')
+  if (values.deb && name !== 'linux-x64' && name !== 'linux-riscv64') throw new Error('desktop package: --deb requires a Linux target (linux-x64 or linux-riscv64)')
   if (values.deb && values['prepare-only']) throw new Error('desktop package: --deb cannot use --prepare-only')
   if (values['skip-notarization'] && (!name.startsWith('mac-') || values.unsigned || values['prepare-only'])) {
     throw new Error('desktop package: --skip-notarization requires a signed macOS build, without --prepare-only')
@@ -264,8 +272,12 @@ export function parseDesktopPackageInvocation(
   if (values['build-version'] !== undefined && (requestedBuildVersion === undefined || requestedBuildVersion === '')) {
     throw new Error('desktop package: --build-version requires a value')
   }
+  const target = resolveDesktopPackageTarget(name, hostPlatform, hostArch)
+  if (target.platform === 'linux' && target.arch === 'riscv64' && !values.unsigned) {
+    throw new Error('desktop package: linux-riscv64 supports local unsigned builds only; pass --unsigned')
+  }
   return {
-    target: resolveDesktopPackageTarget(name, hostPlatform, hostArch),
+    target,
     directory: values.dir,
     prepareOnly: values['prepare-only'],
     unsigned: values.unsigned,
@@ -298,7 +310,7 @@ export function desktopElectronBuilderArguments(
     target.builderArch,
     '--publish',
     'never',
-    ...(directory ? ['--dir'] : []),
+    ...((directory || target.arch === 'riscv64') ? ['--dir'] : []),
     ...(artifact === undefined ? [] : [
       ...(target.platform === 'darwin' ? ['--config.mac.notarize=false'] : []),
       '--prepackaged', artifact.appPath,
@@ -431,7 +443,7 @@ async function main(): Promise<void> {
   if (success && invocation.deb) {
     const paths = desktopTargetBuildPaths(target.name, environment)
     const output = desktopArtifactOutput(paths, invocation)
-    console.log(`DEB: ${join(output.directory, linuxPackageFilename(buildVersion, output.suffix))}`)
+    console.log(`DEB: ${join(output.directory, linuxPackageFilename(buildVersion, output.suffix, target.arch === 'riscv64' ? 'riscv64' : 'x64'))}`)
   }
 }
 
@@ -456,7 +468,7 @@ export async function packageTarget(
   const packArguments = packConcurrency === undefined ? [] : ['--concurrency', String(packConcurrency)]
   const buildPaths = desktopTargetBuildPaths(target.name, environment)
   if (!invocation.prepareOnly && !invocation.unsigned && !invocation.skipNotarization) {
-    const releaseRecordPath = join(buildPaths.artifacts, desktopBuildRecordFilename(target.name))
+    const releaseRecordPath = join(buildPaths.artifacts, desktopBuildRecordFilename(desktopPublishTarget(target.name)))
     rmSync(releaseRecordPath, { force: true })
     rmSync(`${releaseRecordPath}.tmp`, { force: true })
   }
@@ -507,8 +519,16 @@ export async function packageTarget(
     })
   }
   // Desktop consumes target-specific helpers, not the build host's source helper.
-  await execute(invocation.unsigned ? ['run', 'build', '--profile', 'local'] : ['run', 'build:official'],
-    { ...buildEnv, DSH_SKIP_CUA_HELPER_BUILD: '1' }, REPOSITORY_ROOT)
+  if (target.arch === 'riscv64' && process.arch === 'riscv64') {
+    // rolldown, the bundler behind tsdown, publishes no Linux riscv64 binding and its WASM fallback
+    // requires WebAssembly SIMD, which this V8 build lacks. Native RISC-V packaging therefore consumes
+    // artifacts prepared by a Linux x64 host; pack-local-packages verifies their client build record.
+    console.log('desktop package: native Linux riscv64 host uses prepared JavaScript artifacts; skipping the artifact build')
+  }
+  else {
+    await execute(invocation.unsigned ? ['run', 'build', '--profile', 'local'] : ['run', 'build:official'],
+      { ...buildEnv, DSH_SKIP_CUA_HELPER_BUILD: '1' }, REPOSITORY_ROOT)
+  }
   if (target.platform === 'darwin' || target.platform === 'win32') await execute(['run', 'build:native', '--arch', target.arch], buildEnv)
   let preparationFailure: { error: unknown } | undefined
   const executePreparation = async (args: readonly string[], env: NodeJS.ProcessEnv, cwd?: string): Promise<void> => {
@@ -564,6 +584,16 @@ export async function packageTarget(
       '--pack-destination',
       buildPaths.packedLandlock,
     ], buildEnv, REPOSITORY_ROOT)
+    if (target.name === 'linux-riscv64') {
+      // The riscv system package is not published, so the runtime lockfile must resolve its local tarball.
+      await executePreparation([
+        '--dir',
+        'native/system/packages/linux-riscv64',
+        'pack',
+        '--pack-destination',
+        buildPaths.packedLandlock,
+      ], buildEnv, REPOSITORY_ROOT)
+    }
   }
   const prepareRuntime = () => executePreparation(
     ['run', 'prepare:runtime', ...(signPrimaryRuntime ? ['--defer-primary-runtime-smoke'] : [])], downloadEnv)
@@ -583,14 +613,15 @@ export async function packageTarget(
     desktopElectronBuilderArguments(target, false, artifact), artifact.format === 'zip'
       ? { ...electronBuilderEnv, ELECTRON_BUILDER_COMPRESSION_LEVEL: String(mac?.zipCompressionLevel) }
       : electronBuilderEnv)
-  if (target.platform === 'darwin' && !invocation.unsigned && !invocation.skipNotarization && !invocation.directory) {
+  if (target.platform === 'darwin' && target.arch !== 'riscv64' && !invocation.unsigned && !invocation.skipNotarization && !invocation.directory) {
+    const macArch = target.arch
     await execute([
       ...desktopElectronBuilderArguments(target, true),
       '--config.mac.notarize=false',
     ], electronBuilderEnv)
     await execute(['exec', 'tsx', 'scripts/smoke-packaged-runtime.ts'], targetEnv)
     await withMacOSNotarizationProxy(mac?.notarizationProxy, () => packageMacOSArtifacts({
-      arch: target.arch,
+      arch: macArch,
       // electron-builder named these artifacts after the published version, so locating them uses the same identifier.
       version: resolveDesktopBuildVersion(environment, packageVersion(join(APP_ROOT, 'package.json'), 'desktop package')),
       artifactsRoot: buildPaths.artifacts,

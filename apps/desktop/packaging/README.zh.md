@@ -243,6 +243,20 @@ pnpm run package:desktop:linux:x64:deb:local
 
 安装包携带本仓库的更新源、一个安装标记和包类型标识：electron-updater 依据 `resources/package-type` 选择 Linux 更新器，缺少该文件时它按 AppImage 处理并拒绝在 AppImage 之外检查更新，因此安装包声明为 `deb`。已安装的包随后会检查更新源发现更新的安装包，并打开该版本对应的发布页而不是下载任何内容；由包管理器安装该发布页提供的安装包。更新源基址来自 `DSH_DESKTOP_LINUX_UPDATE_FEED_URL`，本地包默认指向本仓库的 `update-feed/` 目录。发布一个构建的方法是：在本仓库的发布页创建标签为 `v<版本>` 的发布并上传 `.deb` 资产，然后在 `apps/desktop` 下为 `stable`、`develop`、`nightly` 三个渠道分别运行 `pnpm run feed:linux:x64:deb <package.deb> --out ../../update-feed/<channel>-linux.yml` 渲染更新源，并在任何人安装携带该更新源的包之前把这三个文件提交到 `update-feed/`，因为检查时找不到更新源文件会报错。形如 `0.3.0-rc.2.20261215.36930` 的构建版本转换为 Debian 版本 `0.3.0~rc.2.20261215.36930`：它高于产品版本 `0.3.0~rc.2`，低于下一个预发布版本和正式版本 `0.3.0`，因此之后的官方包可以升级它。在带编号的本地构建之上安装不带后缀的产品版本属于降级，`apt` 会拒绝；仅这种情况请使用 `sudo dpkg -i`。编号取决于构建主机的时钟，时钟回拨到已安装构建之前时，得到的版本不会被 `apt` 视为升级。构建主机需要 1.19 或更高版本的 `dpkg-deb`，压缩应用目录树需要数分钟。
 
+### Linux RISC-V 的 Debian 安装包
+
+Linux RISC-V 构建生成未签名 Debian 安装包，不参与 AppImage、自动更新源或签名发布流程。请在 Linux x64 构建主机或 riscv64 主机上，使用由 `DSH_DESKTOP_ELECTRON_DIST` 指定的已解包 RISC-V Electron 发行目录（该目录的 `version` 文件给出 Electron 版本）进行准备。RISC-V 的 V8 构建会在基线 JIT（Sparkplug）与优化 JIT 层（Maglev）中崩溃；Electron shell 与 Node 24 主运行时通过 `--no-sparkplug --no-maglev` 关闭这两层，保留 TurboFan 与 WebAssembly。Desktop Host 与 CLI Host 进程还会带 `--no-wasm-lazy-compilation --single-threaded` 运行，因为 riscv64 的 V8 WebAssembly 后端在后台编译超大型模块时会挂起或崩溃；随附的 LibreOffice WASM 引擎约有 249,000 个函数，因此每次 Office 操作都会以该方式重新进行耗时的即时编译。打包后的启动器与主运行时的 `node` 启动器会自动应用这些标志，无需设置 `NODE_OPTIONS`。在仓库根目录运行：
+
+```sh
+DSH_DESKTOP_ELECTRON_DIST=/tmp/electron-riscv pnpm run package:desktop:linux:riscv64:deb:local
+```
+
+该命令等同于 `linux-riscv64 --unsigned --deb --dir`，生成带 `Architecture: riscv64` 的 `apps/desktop/.desktop-build/targets/linux-riscv64/unsigned-artifacts/deepseek-harness-<version>-linux-riscv64-unsigned.deb`，随后打印 `DEB:`。打包会复制提供的 Electron 目录而不是下载，使用在目标主机上构建的本地 `@deepseek-ai/node-addon-system-linux-riscv64` 归档，并通过 electron-builder 的 x64 架构兼容参数驱动它，同时让目标元数据保持为 riscv64；它关闭 electron-builder 的原生依赖重建。只有 Linux RISC-V 目标会携带 `@deepseek-ai/libreoffice-kit-wasm@0.2.4`：该 kit 没有声明原生 riscv64 引擎，因此运行时准备会下载这个固定版本的 WASM 引擎，文件选择规则会为 Office worker 保留它；其他目标仍使用原生引擎并排除 WASM。追加 `--check` 可只校验配置、提供的 Electron 目录和工具而不构建。x64 构建主机可以验证准备好的负载与归档，并把 RISC-V 二进制的执行推迟到目标主机。
+
+由于 PyPI 没有锁定版本 numpy 2.3.5、pandas 3.0.1 与 Pillow 12.3.0 的 riscv64 wheel，这三个归档提交在 `scripts/primary-runtime/wheels/` 下，运行时锁定文件以仓库相对路径引用它们；其他运行时输入仍从各自锁定的 URL 下载。打包还需要本地构建的 `@deepseek-ai/node-addon-system-linux-riscv64`：在 riscv64 主机上先运行 `pnpm --dir native/system build:native`（需要 `musl-gcc` 与 Node 头文件），x64 主机则必须先接收该目标主机构建的负载再打包。
+
+在原生 riscv64 主机上，打包会跳过产物构建：tsdown 背后的打包器 rolldown 没有发布 riscv64 绑定，其 WASM 回退又需要 riscv64 V8 构建不提供的 WebAssembly SIMD。请在 Linux x64 主机上用 `pnpm run build --profile local`（并追加 `--stage-dsh-docs`）准备 JavaScript 产物，把构建树复制到 riscv64 检出后在那里运行打包命令；`pack-local-packages` 会先校验客户端构建记录与提交，再使用这些产物。Linux x64 构建主机仍会正常执行产物构建。
+
 <a id="macos-release-signing"></a>
 
 ## macOS 发布签名与诊断

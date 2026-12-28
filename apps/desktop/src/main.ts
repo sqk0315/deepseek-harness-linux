@@ -77,6 +77,14 @@ import { hasLinuxTrayHost, hasLinuxTrayItem } from './linux-tray.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 
+// The Linux riscv64 V8 build crashes in the Sparkplug baseline compiler and the
+// Maglev optimizing compiler; switching only those off keeps TurboFan and WebAssembly.
+// Renderer and utility isolates inherit this switch; Node-mode children receive
+// the equivalent command-line flag at their launch sites.
+if (process.platform === 'linux' && process.arch === 'riscv64') {
+  app.commandLine.appendSwitch('js-flags', '--no-sparkplug --no-maglev')
+}
+
 let appImageWork = Promise.resolve()
 let canMoveImage = (): boolean => true
 

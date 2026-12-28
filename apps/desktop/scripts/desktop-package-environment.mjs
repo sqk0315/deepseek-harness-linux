@@ -13,6 +13,7 @@ import { resolveMacOSPackageSettings } from './macos-package-settings.mjs'
 import { resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
 import { resolveWindowsPackageSettings } from './windows-package-settings.mjs'
 import { resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { ELECTRON_DIST_ENV, resolveSuppliedElectronDirectory } from './electron-distribution.mjs'
 import { LINUX_MAINTAINER_ENV, LINUX_UPDATE_FEED_ENV, resolveLinuxPackageMaintainer, resolveLinuxUpdateFeedUrl } from './linux-package-settings.mjs'
 
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -30,10 +31,12 @@ const AMBIENT_RELEASE_SETTING = /^(?:DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|MANDA
 export function localUnsignedPackageEnvironment(environment = process.env) {
   const maintainer = environment[LINUX_MAINTAINER_ENV]
   const feed = environment[LINUX_UPDATE_FEED_ENV]
+  const electronDist = environment[ELECTRON_DIST_ENV]
   return {
     ...Object.fromEntries(Object.entries(environment).filter(([name]) => !AMBIENT_RELEASE_SETTING.test(name))),
     ...(maintainer === undefined ? {} : { [LINUX_MAINTAINER_ENV]: maintainer }),
     ...(feed === undefined ? {} : { [LINUX_UPDATE_FEED_ENV]: feed }),
+    ...(electronDist === undefined ? {} : { [ELECTRON_DIST_ENV]: electronDist }),
     DSH_DESKTOP_APP_ID: 'com.deepseek.harness',
     DSH_DESKTOP_UNSIGNED: '1',
   }
@@ -131,10 +134,16 @@ export function validateDesktopPackageEnvironment(environment, target, options =
   resolveDesktopTargetBuildPaths(environment, target.platform, target.arch)
   resolveDesktopAppId(environment)
   resolveNpmRegistry(environment)
+  if (target.platform === 'linux' && target.arch === 'riscv64') {
+    if (!options.unsigned) {
+      throw new Error('desktop package: linux-riscv64 supports local unsigned builds only; pass --unsigned')
+    }
+    resolveSuppliedElectronDirectory(environment)
+  }
   if (target.platform === 'linux') {
     if (options.deb) {
       resolveLinuxPackageMaintainer(environment, options)
-      resolveLinuxUpdateFeedUrl(environment, options)
+      if (target.arch !== 'riscv64') resolveLinuxUpdateFeedUrl(environment, options)
     }
     if (!options.unsigned) {
       resolveDesktopPolicyEnvironment(environment)

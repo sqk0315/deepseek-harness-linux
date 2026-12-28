@@ -42,8 +42,11 @@
   en: d1e42b21f5e0a10a
   zh: 7f3a4504611eb271
 /desktop-packaging/ubuntu-package-for-linux:
-  en: a49e2b1c2bb4e5bb
-  zh: 6fb2303c7af648c9
+  en: 7f125c064c24747d
+  zh: e914c8b28a67e6ef
+/desktop-packaging/ubuntu-package-for-linux/linux-risc-v-debian-package:
+  en: e40290cb53ad4889
+  zh: e475a43a27c2e44e
 /desktop-packaging/macos-release-signing-and-diagnostics:
   en: 5112146456cbf925
   zh: 17ed5833357559f3
