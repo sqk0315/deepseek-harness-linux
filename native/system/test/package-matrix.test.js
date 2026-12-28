@@ -58,6 +58,8 @@ test('the real Landlock subpath imports without platform packages or dlopen, whi
 // These minimal headers exercise format rejection, not executable behavior.
 // flock.test.js and packed-install verification execute the real addon.
 function fixture(t, { platform = 'linux', arch = 'x64', kind = 'node-api' } = {}) {
+  const elfMachine = { x64: 62, arm64: 183, riscv64: 243 }[arch];
+  const machoCpu = { x64: 0x01000007, arm64: 0x0100000c }[arch];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'system-package-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const executable = kind === 'static-musl';
@@ -72,10 +74,10 @@ function fixture(t, { platform = 'linux', arch = 'x64', kind = 'node-api' } = {}
     bytes[4] = 2;
     bytes[5] = 1;
     bytes.writeUInt16LE(executable ? 2 : 3, 16);
-    bytes.writeUInt16LE(arch === 'x64' ? 62 : 183, 18);
+    bytes.writeUInt16LE(elfMachine, 18);
   } else {
     bytes.writeUInt32LE(0xfeedfacf, 0);
-    bytes.writeUInt32LE(arch === 'x64' ? 0x01000007 : 0x0100000c, 4);
+    bytes.writeUInt32LE(machoCpu, 4);
     bytes.writeUInt32LE(8, 12);
   }
   bytes.write('napi_register_module_v1\0node_api_module_get_api_version_v1', 64);
@@ -90,8 +92,8 @@ function fixture(t, { platform = 'linux', arch = 'x64', kind = 'node-api' } = {}
   return { dir, file, bytes, binary, spec, manifest, save };
 }
 
-for (const platform of ['linux', 'darwin']) {
-  for (const arch of ['x64', 'arm64']) {
+for (const [platform, arches] of [['linux', ['x64', 'arm64', 'riscv64']], ['darwin', ['x64', 'arm64']]]) {
+  for (const arch of arches) {
     test(`accepts ${platform}-${arch} addon metadata and header`, (t) => {
       assert.equal(verifyPlatformBinaries(fixture(t, { platform, arch }).dir).count, 1);
     });
@@ -100,6 +102,13 @@ for (const platform of ['linux', 'darwin']) {
 
 test('accepts the Linux static launcher format', (t) => {
   assert.equal(verifyPlatformBinaries(fixture(t, { kind: 'static-musl' }).dir).count, 1);
+});
+
+test('rejects a riscv64 package carrying a non-riscv64 ELF binary', (t) => {
+  const f = fixture(t, { arch: 'riscv64' });
+  f.bytes.writeUInt16LE(62, 18);
+  fs.writeFileSync(f.file, f.bytes);
+  assert.throws(() => verifyPlatformBinaries(f.dir), /ELF architecture/);
 });
 
 for (const [name, change, expected] of [

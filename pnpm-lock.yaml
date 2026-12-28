@@ -1488,11 +1488,16 @@ importers:
       '@deepseek-ai/node-addon-system-linux-arm64':
         specifier: workspace:~
         version: link:../linux-arm64
+      '@deepseek-ai/node-addon-system-linux-riscv64':
+        specifier: workspace:~
+        version: link:../linux-riscv64
       '@deepseek-ai/node-addon-system-linux-x64':
         specifier: workspace:~
         version: link:../linux-x64
 
   native/system/packages/linux-arm64: {}
+
+  native/system/packages/linux-riscv64: {}
 
   native/system/packages/linux-x64: {}
 

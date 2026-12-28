@@ -28,8 +28,8 @@ const platformPackageName = `@deepseek-ai/node-addon-system-linux-${process.arch
 
 const NATIVE_PACKAGE_PREFIX = '@deepseek-ai/node-addon-system'
 
-/** ELF `e_machine` (offset 18, LE) for this host: x86-64 = 62, AArch64 = 183. */
-const E_MACHINE = { x64: 62, arm64: 183 }[process.arch as 'x64' | 'arm64']
+/** ELF `e_machine` (offset 18, LE) for this host: x86-64 = 62, AArch64 = 183, RISC-V = 243. */
+const E_MACHINE = { x64: 62, arm64: 183, riscv64: 243 }[process.arch as 'x64' | 'arm64' | 'riscv64']
 
 const packable = process.platform === 'linux'
   && E_MACHINE !== undefined

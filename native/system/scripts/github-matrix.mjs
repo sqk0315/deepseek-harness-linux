@@ -2,10 +2,11 @@
 /**
  * Derive the GitHub Actions matrices from the checked-in package matrix
  * (`packages/<name>/prebuilds.json`). Single source: adding a platform
- * package extends CI and Release without editing a workflow.
+ * package extends CI and Release without editing a workflow, unless the
+ * platform is built locally because GitHub hosts no runner for it.
  *
- *   node scripts/github-matrix.mjs ci                → one leg per distinct platform
- *   node scripts/github-matrix.mjs release-prebuild  → one leg per platform package
+ *   node scripts/github-matrix.mjs ci                → one leg per distinct hosted platform
+ *   node scripts/github-matrix.mjs release-prebuild  → one leg per hosted platform package
  */
 
 import path from 'node:path';
@@ -18,6 +19,14 @@ const RUNNERS = {
   'darwin-x64': 'macos-15-intel',
   'darwin-arm64': 'macos-latest',
 };
+
+/**
+ * Platforms intentionally built and verified outside GitHub Actions. There is
+ * no hosted riscv64 runner, and this repository does not register self-hosted
+ * runners for the generated matrices; linux-riscv64 is built on a native
+ * riscv64 Linux builder instead (see docs/support-matrix.md).
+ */
+const LOCAL_ONLY_PLATFORMS = new Set(['linux-riscv64']);
 
 function runnerFor(platform) {
   const runner = RUNNERS[platform];
@@ -32,7 +41,7 @@ function platformManifests() {
     dir,
     name: path.basename(dir),
     prebuilds: readJson(path.join(root, dir, 'prebuilds.json')),
-  }));
+  })).filter(({ prebuilds }) => !LOCAL_ONLY_PLATFORMS.has(prebuilds.platform));
 }
 
 function ciMatrix() {
