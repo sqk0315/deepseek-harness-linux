@@ -117,6 +117,17 @@ export interface Config {
 
 const RENDERER = z.union(['libreoffice', 'poppler'] as const)
 
+/**
+ * Default conversion deadline. The Linux riscv64 WebAssembly engine compiles its functions eagerly and needs more
+ * time than a native engine.
+ * @param platform - Deployment platform; defaults to the runtime platform.
+ * @param arch - Deployment architecture; defaults to the runtime architecture.
+ * @returns Deadline in milliseconds.
+ */
+export function defaultOfficeTimeoutMs(platform: NodeJS.Platform = process.platform, arch: string = process.arch): number {
+  return platform === 'linux' && arch === 'riscv64' ? 600_000 : 60_000
+}
+
 /** Deployment defaults resolved before provider construction. */
 export const Config: z<Partial<Config>, Config> = z.object({
   maxConcurrentConversions: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(2),
@@ -130,7 +141,7 @@ export const Config: z<Partial<Config>, Config> = z.object({
   outputDirectory: z.string().min(1).default(dshHomePath('office-kit', 'outputs')),
   outputRetentionMs: z.natural().min(1).max(2_147_483_647).default(24 * 60 * 60 * 1000),
   maxOutputStoreBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(512 * 1024 * 1024),
-  timeoutMs: z.natural().min(1).max(2_147_483_647).default(60_000),
+  timeoutMs: z.natural().min(1).max(2_147_483_647).default(defaultOfficeTimeoutMs()),
   maxInputBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER - 1).default(50 * 1024 * 1024),
   maxOutputBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER - 1).default(100 * 1024 * 1024),
   maxImageResolution: z.natural().min(1).max(2_147_483_647).default(192),

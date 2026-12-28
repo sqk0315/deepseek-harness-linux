@@ -49,6 +49,19 @@ it('locates installed target optionals and leaves other platforms and absent opt
   ])
 })
 
+it('locates the staged WASM engine for Linux RISC-V even though the kit declares no native engine', async () => {
+  const { staging, packageAt } = await fixture()
+  await packageAt('@deepseek-ai/libreoffice-kit', {
+    optionalDependencies: { '@deepseek-ai/libreoffice-kit-linux-x64-glibc': '0.2.4' },
+  })
+  await packageAt('@deepseek-ai/libreoffice-kit-wasm')
+  const packages = await officePackageDirectories(staging, { platform: 'linux', arch: 'riscv64' })
+  expect(packages.map(path => path.slice(staging.length + 1).replaceAll('\\', '/'))).toEqual([
+    'node_modules/@deepseek-ai/libreoffice-kit',
+    'node_modules/@deepseek-ai/libreoffice-kit-wasm',
+  ])
+})
+
 it('rejects a missing required dependency in the deployed closure', async () => {
   const { staging, packageAt } = await fixture()
   await packageAt('@deepseek-ai/libreoffice-kit', {

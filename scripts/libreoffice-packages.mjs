@@ -4,15 +4,24 @@ import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { isAbsolute, join, relative, sep } from 'node:path'
 
+/** Pinned portable LibreOffice engine used by the Linux RISC-V build, whose kit declares no native engine. */
+export const LIBREOFFICE_WASM_ARCHIVE = Object.freeze({
+  name: '@deepseek-ai/libreoffice-kit-wasm',
+  version: '0.2.4',
+  url: 'https://registry.npmjs.org/@deepseek-ai/libreoffice-kit-wasm/-/libreoffice-kit-wasm-0.2.4.tgz',
+  integrity: 'sha512-h/HvGe7e4J1aKo8pi1gI7tcaRt4kQoVTdNsutpFwC0PNDBWBLet/FKYLiuIG+gmpWXbixTT5HKesKE01xs/F7g==',
+})
+
 /**
  * Require the declared native engine for the target. Linux distributions are glibc builds, so a Linux target selects
- * the kit's glibc engine for its CPU.
+ * the kit's glibc engine for its CPU. Linux RISC-V has no declared native engine and uses the kit's portable WASM engine.
  * @param {{ optionalDependencies?: Record<string, string> }} manifest - Installed kit manifest.
  * @param {{ platform: string, arch: string }} target - Distribution platform and CPU.
  * @returns {string} Engine package suffix.
  * @throws {Error} When the kit manifest does not declare a native engine for the target.
  */
 export function selectOfficeEngine(manifest, target) {
+  if (target.platform === 'linux' && target.arch === 'riscv64') return 'wasm'
   const native = target.platform === 'linux' ? `linux-${target.arch}-glibc` : `${target.platform}-${target.arch}`
   const name = `@deepseek-ai/libreoffice-kit-${native}`
   if (!Object.hasOwn(manifest.optionalDependencies ?? {}, name)) {

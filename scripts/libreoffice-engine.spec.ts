@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { selectOfficeEngine } from './libreoffice-packages.mjs'
+import { LIBREOFFICE_WASM_ARCHIVE, selectOfficeEngine } from './libreoffice-packages.mjs'
 
 it.each([
   ['darwin', 'arm64', 'darwin-arm64'], ['darwin', 'x64', 'darwin-x64'],
@@ -11,6 +11,17 @@ it.each([
       .map(engine => [`@deepseek-ai/libreoffice-kit-${engine}`, '0.0.1']),
   )
   expect(selectOfficeEngine({ optionalDependencies }, { platform, arch })).toBe(expected)
+})
+
+it('selects the portable WASM engine for Linux RISC-V without a declared native engine', () => {
+  expect(selectOfficeEngine({}, { platform: 'linux', arch: 'riscv64' })).toBe('wasm')
+  expect(selectOfficeEngine({ optionalDependencies: { '@deepseek-ai/libreoffice-kit-linux-riscv64-glibc': '1' } },
+    { platform: 'linux', arch: 'riscv64' })).toBe('wasm')
+  expect(LIBREOFFICE_WASM_ARCHIVE).toMatchObject({
+    name: '@deepseek-ai/libreoffice-kit-wasm',
+    version: '0.2.4',
+    integrity: 'sha512-h/HvGe7e4J1aKo8pi1gI7tcaRt4kQoVTdNsutpFwC0PNDBWBLet/FKYLiuIG+gmpWXbixTT5HKesKE01xs/F7g==',
+  })
 })
 
 it('rejects a Linux target whose glibc engine the kit does not declare', () => {

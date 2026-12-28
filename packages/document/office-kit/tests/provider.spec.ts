@@ -6,7 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Converter, ConverterOptions } from '@deepseek-ai/libreoffice-kit'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import OfficeKit, { Config, type OfficeSourceKey, type OfficeKitRequest } from '../src/index.ts'
+import OfficeKit, { Config, defaultOfficeTimeoutMs, type OfficeSourceKey, type OfficeKitRequest } from '../src/index.ts'
 import { resolveKitModule, type KitModuleResolution } from '../src/locate.ts'
 import { expectDefaultOutputsUntouched } from './default-outputs.ts'
 
@@ -146,6 +146,13 @@ it('preserves the kit font defaults when font configuration is omitted', async (
   expect(Config({ fontDirectories: [] }).fontDirectories).toEqual([])
   expect(Config({ fontFallbacks: [] }).fontFallbacks).toEqual([])
   expect(() => Config({ fontDirectories: [''] })).toThrow()
+})
+
+it('gives the eager riscv64 WebAssembly engine a longer default conversion deadline', () => {
+  expect(defaultOfficeTimeoutMs('linux', 'riscv64')).toBe(600_000)
+  expect(defaultOfficeTimeoutMs('linux', 'x64')).toBe(60_000)
+  expect(defaultOfficeTimeoutMs('darwin', 'arm64')).toBe(60_000)
+  expect(Config({}).timeoutMs).toBe(defaultOfficeTimeoutMs())
 })
 
 it.each([

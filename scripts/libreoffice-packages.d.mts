@@ -1,7 +1,16 @@
 /** Target engine and transitive installed packages for Office process sidecars. */
 
+/** Pinned portable LibreOffice engine downloaded for Linux RISC-V. */
+export const LIBREOFFICE_WASM_ARCHIVE: {
+  readonly name: '@deepseek-ai/libreoffice-kit-wasm'
+  readonly version: '0.2.4'
+  readonly url: string
+  readonly integrity: string
+}
+
 /**
- * Require the declared native engine for the target. Linux targets select the glibc engine for their CPU.
+ * Require the declared native engine for the target. Linux targets select the glibc engine for their CPU;
+ * Linux RISC-V selects the portable WASM engine.
  * @param manifest - Installed kit manifest.
  * @param target - Distribution platform and CPU.
  * @returns Engine package suffix.
