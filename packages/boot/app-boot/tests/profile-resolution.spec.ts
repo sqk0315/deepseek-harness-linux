@@ -10,7 +10,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { createRequire } from 'node:module'
+import { spawnSync } from 'node:child_process'
+import NodeModule, { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -135,6 +136,60 @@ function thrownError(callback: () => unknown): Error & {
   throw new Error('expected callback to throw')
 }
 
+interface BuiltinAddon {
+  requireBuiltin(moduleId: string): unknown
+}
+
+function requireBuiltinAddon(): BuiltinAddon {
+  return createRequire(import.meta.url)('node-addon-require-builtin') as BuiltinAddon
+}
+
+function internalResolution(): RuntimeResolution {
+  return {
+    profilesDir: join(tmpdir(), 'dsh-profile-resolution-internals'),
+    profileDir: undefined,
+    localPackageNames: [],
+    entries: [],
+    linkedRoots: [],
+  }
+}
+
+function withProcessFlags(
+  flags: { execArgv: readonly string[]; nodeOptions: string | undefined },
+  run: () => void,
+): void {
+  const argv = [...process.execArgv]
+  const nodeOptions = process.env.NODE_OPTIONS
+  process.execArgv.splice(0, process.execArgv.length, ...flags.execArgv)
+  if (flags.nodeOptions === undefined) delete process.env.NODE_OPTIONS
+  else process.env.NODE_OPTIONS = flags.nodeOptions
+  try {
+    run()
+  } finally {
+    process.execArgv.splice(0, process.execArgv.length, ...argv)
+    if (nodeOptions === undefined) delete process.env.NODE_OPTIONS
+    else process.env.NODE_OPTIONS = nodeOptions
+  }
+}
+
+function withModuleLoadInterception(
+  intercept: (request: string, original: () => unknown) => unknown,
+  run: () => void,
+): void {
+  const moduleLoader = NodeModule as typeof NodeModule & {
+    _load(request: string, parent: unknown, isMain: boolean): unknown
+  }
+  const originalLoad = moduleLoader._load
+  moduleLoader._load = function (request, parent, isMain) {
+    return intercept(request, () => originalLoad.call(moduleLoader, request, parent, isMain))
+  }
+  try {
+    run()
+  } finally {
+    moduleLoader._load = originalLoad
+  }
+}
+
 function fixture(name = '@deepseek-ai/dsh-core'): {
   root: string
   installAnchor: string
@@ -225,6 +280,186 @@ function lookupWinner(matrixCase: LookupCase): LookupLayer | 'interception' | 'm
   if (matrixCase.layers.includes('home')) return 'home'
   return 'missing'
 }
+
+describe('internal module access', { concurrent: false }, () => {
+  it('prefers exposed internals over the addon in a fresh process', () => {
+    const resolverUrl = new URL('../src/profile-resolution/resolver.ts', import.meta.url).href
+    const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve('tsx/esm')).href
+    const script = `
+import Module from 'node:module'
+const originalLoad = Module._load
+let addonLoads = 0
+Module._load = function (request, parent, isMain) {
+  if (request === 'node-addon-require-builtin') {
+    addonLoads += 1
+    throw new Error('addon unavailable in probe')
+  }
+  return originalLoad.call(this, request, parent, isMain)
+}
+const { installRuntimeInterception } = await import(${JSON.stringify(resolverUrl)})
+const registration = installRuntimeInterception({
+  profilesDir: ${JSON.stringify(join(tmpdir(), 'dsh-profile-resolution-child'))},
+  profileDir: undefined,
+  localPackageNames: [],
+  entries: [],
+  linkedRoots: [],
+})
+registration.dispose()
+process.stdout.write(JSON.stringify({ addonLoads }))
+`
+    const env = { ...process.env }
+    delete env.NODE_OPTIONS
+    const result = spawnSync(
+      process.execPath,
+      ['--expose-internals', '--import', tsxLoader, '--input-type=module', '--eval', script],
+      { encoding: 'utf8', env },
+    )
+    expect(result.error).toBeUndefined()
+    expect(result.status, result.stderr).toBe(0)
+    expect(JSON.parse(result.stdout)).toEqual({ addonLoads: 0 })
+  })
+
+  it('recognizes --expose-internals in process.execArgv', () => {
+    const addon = requireBuiltinAddon()
+    let addonLoads = 0
+    let internalLoads = 0
+    withProcessFlags({ execArgv: ['--expose-internals'], nodeOptions: undefined }, () => {
+      withModuleLoadInterception((request, original) => {
+        if (request === 'node-addon-require-builtin') {
+          addonLoads += 1
+          throw new Error('addon must not load')
+        }
+        if (request.startsWith('internal/')) {
+          internalLoads += 1
+          return addon.requireBuiltin(request)
+        }
+        return original()
+      }, () => {
+        const registration = installRuntimeInterception(internalResolution())
+        try {
+          expect(internalLoads).toBe(5)
+          expect(addonLoads).toBe(0)
+        } finally {
+          registration.dispose()
+        }
+      })
+    })
+  })
+
+  it('recognizes --expose-internals in NODE_OPTIONS', () => {
+    const addon = requireBuiltinAddon()
+    let addonLoads = 0
+    let internalLoads = 0
+    withProcessFlags({ execArgv: [], nodeOptions: '--trace-warnings --expose-internals' }, () => {
+      withModuleLoadInterception((request, original) => {
+        if (request === 'node-addon-require-builtin') {
+          addonLoads += 1
+          throw new Error('addon must not load')
+        }
+        if (request.startsWith('internal/')) {
+          internalLoads += 1
+          return addon.requireBuiltin(request)
+        }
+        return original()
+      }, () => {
+        const registration = installRuntimeInterception(internalResolution())
+        try {
+          expect(internalLoads).toBe(5)
+          expect(addonLoads).toBe(0)
+        } finally {
+          registration.dispose()
+        }
+      })
+    })
+  })
+
+  it('loads the addon lazily when no expose-internals flag is active', () => {
+    let addonLoads = 0
+    let internalLoads = 0
+    withProcessFlags({ execArgv: [], nodeOptions: '--trace-warnings' }, () => {
+      withModuleLoadInterception((request, original) => {
+        if (request.startsWith('internal/')) {
+          internalLoads += 1
+          throw new Error('unexpected direct internal load')
+        }
+        if (request === 'node-addon-require-builtin') {
+          addonLoads += 1
+          return original()
+        }
+        return original()
+      }, () => {
+        const registration = installRuntimeInterception(internalResolution())
+        try {
+          expect(internalLoads).toBe(0)
+          expect(addonLoads).toBe(1)
+        } finally {
+          registration.dispose()
+        }
+      })
+    })
+  })
+
+  it('falls back to the addon when --expose-internals does not expose an internal', () => {
+    let addonLoads = 0
+    let internalLoads = 0
+    withProcessFlags({ execArgv: ['--expose-internals'], nodeOptions: undefined }, () => {
+      withModuleLoadInterception((request, original) => {
+        if (request.startsWith('internal/')) {
+          internalLoads += 1
+          throw new Error('private internal')
+        }
+        if (request === 'node-addon-require-builtin') {
+          addonLoads += 1
+          return original()
+        }
+        return original()
+      }, () => {
+        const registration = installRuntimeInterception(internalResolution())
+        try {
+          expect(internalLoads).toBe(5)
+          expect(addonLoads).toBe(1)
+        } finally {
+          registration.dispose()
+        }
+      })
+    })
+  })
+
+  it('reports the missing flag and unavailable addon when neither path works', () => {
+    withProcessFlags({ execArgv: [], nodeOptions: undefined }, () => {
+      withModuleLoadInterception((request, original) => {
+        if (request === 'node-addon-require-builtin') throw new Error('addon unavailable')
+        return original()
+      }, () => {
+        const failure = thrownError(() => installRuntimeInterception(internalResolution()))
+        expect(failure.message).toBe(
+          'profile resolution: cannot load Node internal module "internal/modules/esm/loader": '
+          + 'Node was not started with --expose-internals, and the node-addon-require-builtin addon is unavailable',
+        )
+        expect(failure.cause).toBeInstanceOf(Error)
+        expect((failure.cause as Error).message).toBe('addon unavailable')
+      })
+    })
+  })
+
+  it('reports an exposure failure and unavailable addon when both paths fail', () => {
+    withProcessFlags({ execArgv: ['--expose-internals'], nodeOptions: undefined }, () => {
+      withModuleLoadInterception((request, original) => {
+        if (request.startsWith('internal/')) throw new Error('internal blocked')
+        if (request === 'node-addon-require-builtin') throw new Error('addon unavailable')
+        return original()
+      }, () => {
+        const failure = thrownError(() => installRuntimeInterception(internalResolution()))
+        expect(failure.message).toBe(
+          'profile resolution: cannot load Node internal module "internal/modules/esm/loader": '
+          + '--expose-internals did not expose it: Error: internal blocked, and the node-addon-require-builtin addon is unavailable',
+        )
+        expect(failure.cause).toBeInstanceOf(Error)
+        expect((failure.cause as Error).message).toBe('addon unavailable')
+      })
+    })
+  })
+})
 
 describe('runtime resolution', { concurrent: false }, () => {
   it('computes an immutable runtime resolution without writing profile packages', async () => {

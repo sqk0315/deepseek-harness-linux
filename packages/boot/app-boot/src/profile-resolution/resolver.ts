@@ -761,18 +761,43 @@ class ResolutionRouter {
 
 function internalModules(): InternalModules {
   const require = createRequire(import.meta.url)
-  const addon = require('node-addon-require-builtin') as { requireBuiltin(moduleId: string): unknown }
-  const esmModule = addon.requireBuiltin('internal/modules/esm/loader') as {
+  const exposeInternals = process.execArgv.includes('--expose-internals')
+    || process.env.NODE_OPTIONS?.split(/\s+/).includes('--expose-internals') === true
+  let addon: { requireBuiltin(moduleId: string): unknown } | undefined
+  const requireInternal = (moduleId: string): unknown => {
+    let exposedFailure: unknown
+    if (exposeInternals) {
+      try {
+        return require(moduleId)
+      } catch (error) {
+        // Some internals remain private even with --expose-internals, so try the addon below.
+        exposedFailure = error
+      }
+    }
+    try {
+      addon ??= require('node-addon-require-builtin') as { requireBuiltin(id: string): unknown }
+      return addon.requireBuiltin(moduleId)
+    } catch (error) {
+      const exposure = exposedFailure === undefined
+        ? 'Node was not started with --expose-internals'
+        : `--expose-internals did not expose it: ${String(exposedFailure)}`
+      throw new Error(
+        `profile resolution: cannot load Node internal module ${JSON.stringify(moduleId)}: ${exposure}, and the node-addon-require-builtin addon is unavailable`,
+        { cause: error },
+      )
+    }
+  }
+  const esmModule = requireInternal('internal/modules/esm/loader') as {
     getOrInitializeCascadedLoader(): ModuleLoaderV1 | ModuleLoaderV2
   }
-  const cjsModule = addon.requireBuiltin('internal/modules/cjs/loader') as { Module: CommonJsModule }
-  const cjsHelpers = addon.requireBuiltin('internal/modules/helpers') as {
+  const cjsModule = requireInternal('internal/modules/cjs/loader') as { Module: CommonJsModule }
+  const cjsHelpers = requireInternal('internal/modules/helpers') as {
     getCjsConditions(): ReadonlySet<string>
   }
-  const esmUtils = addon.requireBuiltin('internal/modules/esm/utils') as {
+  const esmUtils = requireInternal('internal/modules/esm/utils') as {
     getDefaultConditions(): readonly string[]
   }
-  const esmResolve = addon.requireBuiltin('internal/modules/esm/resolve') as {
+  const esmResolve = requireInternal('internal/modules/esm/resolve') as {
     defaultResolve(
       specifier: string,
       context: { parentURL?: string; conditions?: readonly string[] },
