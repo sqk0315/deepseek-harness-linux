@@ -25,6 +25,7 @@ import { smokePreparedRuntime } from './smoke-prepared-runtime.ts'
 import { prepareRuntimeManifests } from './prepare-runtime-manifests.ts'
 import { prepareRuntimePatches, verifyRuntimePatches } from './prepare-runtime-patches.ts'
 import { writeDesktopRuntime, writeDesktopRuntimeAsync, verifyDesktopRuntime } from '../src/runtime-tree.ts'
+import { matchingArchitecture } from './native-package-builds.mjs'
 import {
   resolveDesktopAppId,
   resolveMacOSSigningEnvironment,
@@ -165,6 +166,21 @@ async function main(): Promise<void> {
         rmSync(destination, { recursive: true, force: true })
         await downloadRuntimeNpmPackage(LIBREOFFICE_WASM_ARCHIVE, destination, BUILD_PATHS.downloads)
       })
+      if (process.arch !== 'riscv64') {
+        await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:node-pty', async () => {
+          const provided = process.env.DSH_DESKTOP_NODE_PTY_ADDON
+          if (provided === undefined || provided === '') {
+            throw new Error('desktop runtime: cross-building Linux riscv64 requires DSH_DESKTOP_NODE_PTY_ADDON naming a node-pty addon built on the target host')
+          }
+          const addon = resolve(provided)
+          if (!matchingArchitecture(readFileSync(addon), target)) {
+            throw new Error(`desktop runtime: DSH_DESKTOP_NODE_PTY_ADDON is not a ${target.arch} node-pty addon: ${addon}`)
+          }
+          const destination = join(modules, 'node-pty', 'prebuilds', 'linux-riscv64')
+          mkdirSync(destination, { recursive: true })
+          cpSync(addon, join(destination, 'pty.node'))
+        })
+      }
     }
     const officeManifest = JSON.parse(readFileSync(join(modules, '@deepseek-ai/libreoffice-kit/package.json'), 'utf8'))
     const officeEngine = selectOfficeEngine(officeManifest, target)

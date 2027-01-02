@@ -139,6 +139,28 @@ it('prepares linux-riscv64 from a supplied Electron distribution without downloa
   })
 })
 
+it.skipIf(process.arch === 'riscv64')('reads the embedded Node release when the riscv64 Electron cannot run on this host', async () => {
+  state.target = 'linux-riscv64'
+  const supplied = join(state.root, 'supplied-electron')
+  mkdirSync(supplied)
+  const executable = Buffer.alloc(64)
+  executable.writeUInt32BE(0x7f454c46, 0)
+  executable[4] = 2
+  executable[5] = 1
+  executable.writeUInt16LE(243, 18)
+  writeFileSync(join(supplied, 'electron'), Buffer.concat([
+    executable, Buffer.from('https://nodejs.org/download/release/v24.24.0/node-v24.24.0-headers.tar.gz', 'ascii'),
+  ]))
+  writeFileSync(join(supplied, 'version'), '44.13.3\n')
+  vi.stubEnv('DSH_DESKTOP_ELECTRON_DIST', supplied)
+  state.execFile.mockImplementationOnce(() => { throw Object.assign(new Error('shell failed'), { status: 2 }) })
+  await import('../scripts/prepare-runtime.ts')
+  expect(state.extractElectron).not.toHaveBeenCalled()
+  expect(JSON.parse(readFileSync(join(state.root, 'runtime', 'versions.json'), 'utf8'))).toEqual({
+    schemaVersion: 1, node: '24.24.0', pnpm: '11.7.0',
+  })
+})
+
 it('stops before running Electron when macOS signing fails', async () => {
   state.execFile.mockImplementationOnce((file) => { throw new Error(`${file} failed`) })
   await expect(import('../scripts/prepare-runtime.ts')).rejects.toThrow('/usr/bin/codesign failed')

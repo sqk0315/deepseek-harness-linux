@@ -1,7 +1,7 @@
 /** Prepare Desktop resources and publish their versions after every preparation stage succeeds. */
 
 import { execFileSync } from 'node:child_process'
-import { chmodSync, closeSync, cpSync, mkdirSync, openSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, cpSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -49,6 +49,31 @@ function assertSuppliedElectronTarget(directory: string, target: DesktopTarget):
   }
 }
 
+/**
+ * Read the Node release embedded in an Electron executable so a cross-architecture build can label it
+ * without executing target code. Electron embeds its Node version in the headers archive URL.
+ * @param executable - Electron executable of the target distribution.
+ * @returns Node version string such as `24.24.0`, or undefined when the binary carries no such marker.
+ */
+function embeddedNodeVersion(executable: string): string | undefined {
+  const binary = readFileSync(executable)
+  const marker = Buffer.from('node-v', 'ascii')
+  const suffix = Buffer.from('-headers.tar.gz', 'ascii')
+  let offset = 0
+  while (offset < binary.length) {
+    const start = binary.indexOf(marker, offset)
+    if (start < 0) return undefined
+    const versionStart = start + marker.length
+    const end = binary.indexOf(suffix, versionStart)
+    if (end > versionStart) {
+      const version = binary.subarray(versionStart, end).toString('ascii')
+      if (/^\d+\.\d+\.\d+$/u.test(version)) return version
+    }
+    offset = versionStart
+  }
+  return undefined
+}
+
 function probeNodeVersion(probe: string, target: DesktopTarget): string {
   if (target.arch !== 'riscv64') {
     return execFileSync(probe, ['-p', 'process.versions.node'], {
@@ -56,15 +81,16 @@ function probeNodeVersion(probe: string, target: DesktopTarget): string {
     }).trim()
   }
   const run = (): string => execFileSync(probe, ['--no-sparkplug', '--no-maglev', '-p', 'process.versions.node'], {
-    encoding: 'utf8', env: desktopNodeEnvironment(probe, undefined, process.env),
+    encoding: 'utf8', env: desktopNodeEnvironment(probe, undefined, process.env), stdio: ['ignore', 'pipe', 'ignore'],
   }).trim()
   if (process.arch === 'riscv64') return run()
-  // Cross-building on Linux x64 cannot execute the target binary; the host build Node reports the same
-  // Node release family and only labels the prepared runtime.
+  // Cross-building on Linux x64 cannot execute the target binary. A Linux kernel without the target
+  // interpreter returns ENOEXEC, while glibc's execvp may fall back to /bin/sh and fail parsing the ELF.
   try {
     return run()
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOEXEC') return process.versions.node
+    const embedded = embeddedNodeVersion(probe)
+    if (embedded !== undefined) return embedded
     throw error
   }
 }

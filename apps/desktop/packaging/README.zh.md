@@ -245,7 +245,7 @@ pnpm run package:desktop:linux:x64:deb:local
 
 ### Linux RISC-V 的 Debian 安装包
 
-Linux RISC-V 构建生成未签名 Debian 安装包，不参与 AppImage、自动更新源或签名发布流程。请在 Linux x64 构建主机或 riscv64 主机上，使用由 `DSH_DESKTOP_ELECTRON_DIST` 指定的已解包 RISC-V Electron 发行目录（该目录的 `version` 文件给出 Electron 版本）进行准备。RISC-V 的 V8 构建会在基线 JIT（Sparkplug）与优化 JIT 层（Maglev）中崩溃；Electron shell 与 Node 24 主运行时通过 `--no-sparkplug --no-maglev` 关闭这两层，保留 TurboFan 与 WebAssembly。Desktop Host 与 CLI Host 进程还会带 `--no-wasm-lazy-compilation --single-threaded` 运行，因为 riscv64 的 V8 WebAssembly 后端在后台编译超大型模块时会挂起或崩溃；随附的 LibreOffice WASM 引擎约有 249,000 个函数，因此每次 Office 操作都会以该方式重新进行耗时的即时编译。打包后的启动器与主运行时的 `node` 启动器会自动应用这些标志，无需设置 `NODE_OPTIONS`。在仓库根目录运行：
+Linux RISC-V 构建生成未签名 Debian 安装包，不参与 AppImage、自动更新源或签名发布流程。请在 Linux x64 构建主机或 riscv64 主机上，使用由 `DSH_DESKTOP_ELECTRON_DIST` 指定的已解包 RISC-V Electron 发行目录（该目录的 `version` 文件给出 Electron 版本）进行准备。在 x64 构建主机上，还需通过 `DSH_DESKTOP_NODE_PTY_ADDON=/path/to/pty.node` 提供在目标主机上为 riscv64 编译的 `node-pty` 原生模块；在原生的 riscv64 构建中，该模块会在安装依赖时自动编译。RISC-V 的 V8 构建会在基线 JIT（Sparkplug）与优化 JIT 层（Maglev）中崩溃；Electron shell 与 Node 24 主运行时通过 `--no-sparkplug --no-maglev` 关闭这两层，保留 TurboFan 与 WebAssembly。Desktop Host 与 CLI Host 进程还会带 `--no-wasm-lazy-compilation --single-threaded` 运行，因为 riscv64 的 V8 WebAssembly 后端在后台编译超大型模块时会挂起或崩溃；随附的 LibreOffice WASM 引擎约有 249,000 个函数，因此每次 Office 操作都会以该方式重新进行耗时的即时编译。打包后的启动器与主运行时的 `node` 启动器会自动应用这些标志，无需设置 `NODE_OPTIONS`。在仓库根目录运行：
 
 ```sh
 DSH_DESKTOP_ELECTRON_DIST=/tmp/electron-riscv pnpm run package:desktop:linux:riscv64:deb:local
