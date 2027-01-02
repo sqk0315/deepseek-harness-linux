@@ -132,7 +132,7 @@ jobs:
           persist-credentials: false
 
       - name: Restore coverage duration history
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@v6
         with:
           path: .coverage-times.json
           key: coverage-times-Linux-internal-${{ github.run_id }}-${{ github.run_attempt }}
@@ -296,7 +296,7 @@ jobs:
 
       - name: Save coverage duration history
         if: ${{ !cancelled() }}
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@v6
         with:
           path: .coverage-times.json
           key: coverage-times-Linux-internal-${{ github.run_id }}-${{ github.run_attempt }}
