@@ -1,7 +1,7 @@
-version: 0.4.0-rc.1.20261227.39793
-releaseDate: '2026-12-27T03:15:57.581Z'
-path: deepseek-harness-0.4.0-rc.1.20261227.39793-linux-x86_64-unsigned.deb
+version: 0.4.1-alpha.2.20270102.37459
+releaseDate: '2027-01-02T02:36:17.395Z'
+path: deepseek-harness-0.4.1-alpha.2.20270102.37459-linux-x86_64-unsigned.deb
 files:
-  - url: https://github.com/sqk0315/deepseek-harness-linux/releases/download/v0.4.0-rc.1.20261227.39793/deepseek-harness-0.4.0-rc.1.20261227.39793-linux-x86_64-unsigned.deb
-    sha512: GjKmI7Y0b6nVxCHuy8MO0DKG76lj66rrxizxsjaWofC1uQfgAMukp9f3l42ISw/8Fym7NHNbqo5F/D+4tPkWag==
-    size: 334717766
+  - url: https://github.com/sqk0315/deepseek-harness-linux/releases/download/v0.4.1-alpha.2.20270102.37459/deepseek-harness-0.4.1-alpha.2.20270102.37459-linux-x86_64-unsigned.deb
+    sha512: yvYsyExmfZu5uq0FJDDrA6pTr6H+aWuhicrRSQlbrH4Xu7dw12qDt4dfM559vL/5qK2oKau2MzYQ2Oe82QJLFw==
+    size: 335172256
